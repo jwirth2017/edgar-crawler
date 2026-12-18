@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "takeoff": "node scripts/takeoff.mjs"
+    "takeoff": "node scripts/takeoff.mjs",
+    "estimate": "node scripts/estimate.mjs"
   },
   "dependencies": {
     "three": "^0.170.0"
