@@ -2,9 +2,10 @@
 //   npm run estimate                 Phase 1, by division with every line
 //   npm run estimate -- --phase 2    with the pool, hot tub, pool deck and pool house
 //   npm run estimate -- --rooms      totals by room instead
-import { readFileSync } from 'node:fs';
-import { takeoff } from '../src/model/takeoff.js';
-import { estimate } from '../src/model/estimate.js';
+//   npm run estimate -- --csv FILE   also write the CSV the sidebar's Export CSV button makes
+import { readFileSync, writeFileSync } from 'node:fs';
+import { takeoff, QTY } from '../src/model/takeoff.js';
+import { estimate, estimateCSV } from '../src/model/estimate.js';
 
 const args = process.argv.slice(2);
 const phase = args.includes('--phase') ? Number(args[args.indexOf('--phase') + 1]) : undefined;
@@ -29,5 +30,10 @@ if (args.includes('--rooms')) {
     }
   }
   console.log('\n  * placeholder price');
+}
+if (args.includes('--csv')) {
+  const file = args[args.indexOf('--csv') + 1] || `estimate-phase${e.phase}.csv`;
+  writeFileSync(file, estimateCSV(e, (k) => (QTY[k] ? QTY[k][1] : k)));
+  console.log(`  CSV written to ${file}`);
 }
 console.log('');

@@ -90,3 +90,42 @@ export function estimate(costs, take, prices = {}) {
     placeholders: lines.filter((l) => l.placeholder && l.total).length,
   };
 }
+
+// ── CSV export ───────────────────────────────────────────────────────────────
+const CSV_COLUMNS = [
+  'Phase', 'Division', 'Room', 'Line ID', 'Item', 'Quantity', 'Unit',
+  'Material $/unit', 'Labor $/unit', 'Other $/unit', 'Unit total $',
+  'Material $', 'Labor $', 'Other $', 'Total $', 'Price source', 'Quantity measures',
+];
+
+function csvCell(v) {
+  if (typeof v === 'number') return String(Math.round(v * 100) / 100);
+  let s = String(v ?? '');
+  if (/^[=+\-@]/.test(s)) s = `'${s}`;                    // spreadsheets would read these as formulas
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/**
+ * The estimate as CSV: one row per cost line per room it lands in (the By room
+ * split), so the Total $ column adds up to the estimate total and the sheet can
+ * be pivoted by division or by room. Lines that come to $0 (e.g. Phase 2 items
+ * in Phase 1) get one row each so the price list is complete.
+ * `describe(qtyKey)` optionally explains each quantity.
+ */
+export function estimateCSV(e, describe = () => '') {
+  const rows = [CSV_COLUMNS];
+  const source = (l) => (l.edited ? 'edited' : l.placeholder ? 'placeholder' : 'costs.json');
+  const order = new Map(e.byDivision.flatMap((d) => d.lines.map((l) => l.id)).map((id, i) => [id, i]));
+  const pieces = [];
+  for (const r of e.byRoom) for (const l of r.lines) pieces.push({ room: r.name, l });
+  for (const l of e.lines) if (!l.total) pieces.push({ room: '', l });
+  pieces.sort((a, b) => order.get(a.l.id) - order.get(b.l.id) || b.l.total - a.l.total);
+  for (const { room, l } of pieces) {
+    rows.push([
+      e.phase, l.division, room, l.id, l.item, l.qty, l.unit,
+      l.unitPrice.material, l.unitPrice.labor, l.unitPrice.other, l.unitTotal,
+      l.material, l.labor, l.other, l.total, source(l), describe(l.qtyKey),
+    ]);
+  }
+  return '\ufeff' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';   // BOM: Excel reads it as UTF-8
+}

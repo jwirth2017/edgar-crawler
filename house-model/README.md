@@ -60,6 +60,38 @@ Plan axes: `x` runs left → right as seen from the street (south → north), `y
 runs from the rear wall (west, pool side) toward the front (east, street).
 Elevations are relative to the main floor.
 
+## Cost estimate
+
+The 3D page has a **Construction estimate** sidebar on the right: the total, cost per
+finished sq ft, material / labor / other, and every cost line grouped **By division** or
+**By room**. Quantities are measured from the model; prices come from
+`src/config/costs.json`.
+
+- **Change a price for good:** edit `src/config/costs.json` (`material`, `labor`, `other`
+  are dollars per unit; set `placeholder` to `false` once a number is real). While
+  `npm run dev` is running the sidebar updates on save, without a reload.
+- **Try a price:** type in a line's M / L / O boxes. The total updates as you type; edits are
+  kept in this browser until you reset them. **Download costs.json** writes them into a copy
+  of the cost table to drop over the original.
+- **Change the house:** save `src/config/house.js` and the page reloads in the same view; a
+  note under the total lists the lines that moved and why.
+- **Export CSV:** one row per line per room, so the Total column adds up to the estimate and
+  the sheet can be pivoted by division or room.
+- **Phase:** the Phase toggle switches the estimate too (Phase 2 adds the pool, hot tub,
+  pool deck, pool house and the finished theater).
+
+From the terminal:
+
+```
+npm run takeoff                  # every measured quantity (add -- --rooms for room by room)
+npm run estimate                 # the estimate by division (-- --rooms, -- --phase 2)
+npm run estimate -- --csv out.csv
+```
+
+All prices start as **placeholders**: rough national averages for an order of magnitude,
+not a quote. The takeoff measures to wall centerlines (like the plans page); the center
+cross gable's roof area is approximate.
+
 ## Code map
 
 | File | What it does |
@@ -75,6 +107,11 @@ Elevations are relative to the main floor.
 | `src/app/sun.js` | Solar position and lighting |
 | `src/app/walk.js` | First-person walkthrough with collisions |
 | `src/plan/plan2d.js` | 2D plan drawings |
+| `src/config/costs.json` | Cost table: unit prices per line, and which quantity each line uses |
+| `src/model/takeoff.js` | Measures the model: areas, walls, roofs, openings, fixtures, site |
+| `src/model/estimate.js` | Quantities × prices, by division and by room; CSV export |
+| `src/model/finish.js` | Finish level and materials per room (shared by 3D and the takeoff) |
+| `src/app/estimatePanel.js` | The estimate sidebar: editing, live updates, downloads |
 
 ## Screenshots
 

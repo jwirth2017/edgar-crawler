@@ -8,7 +8,7 @@
 // Reads src/config/costs.json and measures the model with the takeoff; no Three.js here.
 import costsFile from '../config/costs.json';
 import { takeoff, QTY } from '../model/takeoff.js';
-import { estimate } from '../model/estimate.js';
+import { estimate, estimateCSV } from '../model/estimate.js';
 
 const PARTS = ['material', 'labor', 'other'];
 const PART_LABEL = { material: 'Material', labor: 'Labor', other: 'Other' };
@@ -63,6 +63,17 @@ export function costsWithEdits(prices) {
   const head = JSON.stringify({ _readme: costs._readme, currency: costs.currency }, null, 2).replace(/\n}$/, '');
   const rows = lines.map((l) => '    ' + JSON.stringify(l).replace(/,"/g, ', "').replace(/":/g, '": '));
   return `${head},\n  "lines": [\n${rows.join(',\n')}\n  ]\n}\n`;
+}
+
+/** Hand the browser a file to save. */
+function download(text, name, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 /** The parts of an estimate needed to explain a later change. */
@@ -122,6 +133,7 @@ export function mountEstimate(root, { phase = 1 } = {}) {
       <div class="btns est-views" role="group" aria-label="Group the estimate">
         <button data-view="division" aria-pressed="true">By division</button>
         <button data-view="room">By room</button>
+        <button class="est-csv" title="Every line, split by room, with quantities and unit prices — opens in Excel / Google Sheets">Export CSV</button>
       </div>
       <div class="est-groups"></div>
       <div class="est-foot">Prices from <code>src/config/costs.json</code> · quantities measured from the model.
@@ -133,7 +145,13 @@ export function mountEstimate(root, { phase = 1 } = {}) {
   $('.est-change').addEventListener('click', (e) => {
     if (e.target.closest('button')) { state.changes = null; draw(); }
   });
-  root.querySelectorAll('.est-views button').forEach((b) => b.addEventListener('click', () => {
+  $('.est-csv').addEventListener('click', () => {
+    const csv = estimateCSV(result, (k) => (QTY[k] ? QTY[k][1] : k));
+    const d = new Date();
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    download(csv, `farmhouse-estimate-phase${result.phase}-${day}.csv`, 'text/csv');
+  });
+  root.querySelectorAll('.est-views button[data-view]').forEach((b) => b.addEventListener('click', () => {
     state.view = b.dataset.view;
     state.open.clear();
     draw();
@@ -205,14 +223,7 @@ export function mountEstimate(root, { phase = 1 } = {}) {
       savePrices(state.prices);
       refresh(false);
     } else if (b.dataset.act === 'download') {
-      const blob = new Blob([costsWithEdits(state.prices)], { type: 'application/json' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'costs.json';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      download(costsWithEdits(state.prices), 'costs.json', 'application/json');
     }
   });
 
@@ -289,7 +300,7 @@ export function mountEstimate(root, { phase = 1 } = {}) {
           <button data-act="reset">Reset all to file</button></div>`;
     } else $('.est-edits').innerHTML = '';
     $('.est-edits').hidden = !nEdits;
-    root.querySelectorAll('.est-views button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
+    root.querySelectorAll('.est-views button[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
 
     const groups = state.view === 'division' ? e.byDivision : e.byRoom;
     const max = Math.max(...groups.map((g) => g.total), 1);
