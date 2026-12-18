@@ -57,7 +57,7 @@ export function estimate(costs, take, prices = {}) {
       d.lines.push(l);
       for (const p of [...PARTS, 'total']) d[p] += l[p];
     }
-  });
+  }).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));   // by division number
 
   // By room: each line's money follows its quantity to the rooms it was measured in
   const byRoom = groups((g) => {

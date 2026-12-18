@@ -12,6 +12,7 @@ import { buildTerrain, buildPoolAndYard } from './site.js';
 import { solarPosition, applySun, compassName } from './sun.js';
 import { Walker } from './walk.js';
 import { buildGarage } from './garage.js';
+import { mountEstimate } from './estimatePanel.js';
 
 // ─── renderer, scene, camera ─────────────────────────────────────────────────
 const host = document.getElementById('app');
@@ -88,6 +89,7 @@ const walker = new Walker(camera, renderer.domElement, { colliders: B.colliders,
 
 // ─── phase (1 = initial build, 2 = pool + pool house) ─────────────────────────
 let phase = phases.default;
+const estimatePanel = mountEstimate(document.getElementById('estimate'), { phase });
 /** Phase-only parts of a level (e.g. the Phase 2 theater) follow both the level and the phase. */
 function syncPhaseVariants() {
   for (const l of LEVELS) for (const ph of [1, 2]) groups[`${l}@${ph}`].visible = groups[l].visible && phase === ph;
@@ -99,6 +101,7 @@ function setPhase(ph) {
   groups.poolhouse.visible = ph === 2;
   terrainMeshes[0].userData.setPhase(ph);
   walker.phase = ph;
+  estimatePanel.setPhase(ph);
   syncPhaseVariants();
   document.querySelectorAll('#phase button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.phase) === ph)));
   document.getElementById('phaseNote').textContent = ph === 1
@@ -143,6 +146,7 @@ function setMode(next, { fly = true } = {}) {
   document.getElementById('crosshair').style.display = walking && !TOUCH ? 'block' : 'none';
   document.getElementById('joy').style.display = walking && TOUCH ? 'block' : 'none';
   document.getElementById('walkExit').style.display = walking && TOUCH ? 'block' : 'none';
+  document.body.classList.toggle('walking', walking);
   updateHud();
   if (walking) { setVisibility(null); return; }
   if (next === 'exterior') {
