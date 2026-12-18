@@ -88,7 +88,18 @@ buildGarage(M, groups, { colliders: B.colliders, surfaces: B.surfaces });
 const walker = new Walker(camera, renderer.domElement, { colliders: B.colliders, surfaces: B.surfaces });
 
 // ─── phase (1 = initial build, 2 = pool + pool house) ─────────────────────────
-let phase = phases.default;
+// Live editing: when a config save makes the dev server reload the page, come
+// back to the same phase, view and camera instead of the opening shot.
+const KEEP = 'house-keep-view';
+const kept = (() => {
+  try {
+    const k = JSON.parse(sessionStorage.getItem(KEEP) || 'null');
+    sessionStorage.removeItem(KEEP);
+    const deepLink = /[?&](view|preset|phase)=/.test(location.search);
+    return k && Date.now() - k.at < 60000 && !deepLink ? k : null;
+  } catch { return null; }
+})();
+let phase = kept ? kept.phase : phases.default;
 const estimatePanel = mountEstimate(document.getElementById('estimate'), { phase });
 /** Phase-only parts of a level (e.g. the Phase 2 theater) follow both the level and the phase. */
 function syncPhaseVariants() {
@@ -351,6 +362,26 @@ if (q.get('phase')) setPhase(Number(q.get('phase')) === 2 ? 2 : 1);
 if (q.get('view')) setMode(q.get('view'));
 if (q.get('preset')) { const v = views.find((p) => p.id === q.get('preset')); if (v) goPreset(v); }
 if (q.get('view') || q.get('preset')) { if (anim) { anim.ms = 1; } }
+// (see `kept` above) remember the view just before the dev server reloads
+if (import.meta.hot) {
+  import.meta.hot.on('vite:beforeFullReload', () => {
+    try {
+      sessionStorage.setItem(KEEP, JSON.stringify({
+        at: Date.now(), phase, mode: mode === 'walk' ? 'exterior' : mode, walked: mode === 'walk',
+        eye: camera.position.toArray(), target: controls.target.toArray(),
+      }));
+    } catch { /* no storage */ }
+  });
+}
+if (kept) {
+  setMode(kept.mode, { fly: false });
+  if (!kept.walked) {
+    anim = null;
+    camera.position.fromArray(kept.eye);
+    controls.target.fromArray(kept.target);
+    controls.update();
+  }
+}
 window.__house = {
   walker, setMode, goPreset, setPhase, colliders: B.colliders.length, surfaces: B.surfaces.length, camera, controls,
   // advance animations instantly and draw one frame (for automated checks)

@@ -2,14 +2,25 @@
 // groups with every cost line, and editable unit prices that recalculate as
 // you type. Edits are kept in this browser (localStorage) until you reset
 // them; "Download costs.json" writes them into a copy of the cost table.
+// Live: saving costs.json swaps the prices in without a reload; saving the
+// house config reloads the page (the 3D has to be rebuilt) and the panel comes
+// back as it was. Either way a note under the total says what changed.
 // Reads src/config/costs.json and measures the model with the takeoff; no Three.js here.
-import costs from '../config/costs.json';
+import costsFile from '../config/costs.json';
 import { takeoff, QTY } from '../model/takeoff.js';
 import { estimate } from '../model/estimate.js';
 
 const PARTS = ['material', 'labor', 'other'];
 const PART_LABEL = { material: 'Material', labor: 'Labor', other: 'Other' };
 const STORE = 'house-estimate-prices-v1';
+const UI = 'house-estimate-ui';            // sessionStorage: view, open groups, collapsed
+const LAST = 'house-estimate-last';        // sessionStorage: the previous estimate, per phase, to show what changed
+
+let costs = costsFile;
+const session = {
+  get(k) { try { return JSON.parse(sessionStorage.getItem(k) || 'null'); } catch { return null; } },
+  set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch { /* no storage */ } },
+};
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 const usd2 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
 const num = (v) => (Math.round(v * 10) / 10).toLocaleString('en-US');
@@ -25,12 +36,19 @@ function parsePrice(text) {
   return Number(t);
 }
 
+/** Keep only edits that still apply: the line exists and the price differs from the file. */
+function prunePrices(raw) {
+  const out = {};
+  for (const [id, v] of Object.entries(raw || {})) {
+    const src = costs.lines.find((l) => l.id === id);
+    if (!src || !v || typeof v !== 'object') continue;
+    const p = Object.fromEntries(PARTS.map((k) => [k, Number.isFinite(v[k]) ? v[k] : Number(src[k]) || 0]));
+    if (PARTS.some((k) => p[k] !== (Number(src[k]) || 0))) out[id] = p;
+  }
+  return out;
+}
 function loadPrices() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORE) || '{}');
-    const ids = new Set(costs.lines.map((l) => l.id));
-    return Object.fromEntries(Object.entries(raw).filter(([id, v]) => ids.has(id) && v && typeof v === 'object'));
-  } catch { return {}; }
+  try { return prunePrices(JSON.parse(localStorage.getItem(STORE) || '{}')); } catch { return {}; }
 }
 function savePrices(prices) {
   try {
@@ -47,13 +65,44 @@ export function costsWithEdits(prices) {
   return `${head},\n  "lines": [\n${rows.join(',\n')}\n  ]\n}\n`;
 }
 
+/** The parts of an estimate needed to explain a later change. */
+function snapshot(e) {
+  return {
+    total: e.total,
+    lines: Object.fromEntries(e.lines.map((l) => [l.id, { total: l.total, qty: l.qty, unit: l.unitTotal, item: l.item, u: l.unit }])),
+  };
+}
+
+/** Lines whose amount moved between two estimates, biggest first, with the reason (quantity or price). */
+function diffEstimates(prev, e) {
+  const short = { 'sq ft': 'sq ft', 'linear ft': 'lf', each: '' };
+  const rows = [];
+  for (const l of e.lines) {
+    const p = prev.lines[l.id];
+    const before = p ? p.total : 0;
+    if (Math.abs(l.total - before) < 0.5) continue;
+    let why = '';
+    if (!p) why = 'new line';
+    else if (Math.abs(p.qty - l.qty) > 1e-6) why = `${num(p.qty)} → ${num(l.qty)} ${short[l.unit] ?? l.unit}`.trim();
+    else if (Math.abs(p.unit - l.unitTotal) > 1e-6) why = `${usd2.format(p.unit)} → ${usd2.format(l.unitTotal)}`;
+    rows.push({ item: l.item, delta: l.total - before, why });
+  }
+  for (const [id, p] of Object.entries(prev.lines)) {
+    if (!e.lines.some((l) => l.id === id) && Math.abs(p.total) >= 0.5) rows.push({ item: p.item, delta: -p.total, why: 'line removed' });
+  }
+  rows.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  return { delta: e.total - prev.total, lines: rows.slice(0, 6), more: Math.max(0, rows.length - 6) };
+}
+
 export function mountEstimate(root, { phase = 1 } = {}) {
+  const ui = session.get(UI) || {};
   const state = {
     phase,
-    view: 'division',
-    open: new Set(),                                  // expanded group names, kept across redraws
-    collapsed: matchMedia('(max-width: 1100px)').matches,
+    view: ui.view === 'room' ? 'room' : 'division',
+    open: new Set(ui.open || []),                     // expanded group names, kept across redraws and reloads
+    collapsed: typeof ui.collapsed === 'boolean' ? ui.collapsed : matchMedia('(max-width: 1100px)').matches,
     prices: loadPrices(),                             // { lineId: { material, labor, other } }
+    changes: null,                                    // what the last house / cost-table save changed
   };
   let result = null;
   let take = null;
@@ -65,6 +114,7 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     </div>
     <div class="est-total"></div>
     <div class="est-sub"></div>
+    <div class="est-change" hidden></div>
     <div class="est-body">
       <div class="est-split"></div>
       <div class="est-warn"></div>
@@ -80,6 +130,9 @@ export function mountEstimate(root, { phase = 1 } = {}) {
   const $ = (sel) => root.querySelector(sel);
 
   $('.est-toggle').addEventListener('click', () => { state.collapsed = !state.collapsed; draw(); });
+  $('.est-change').addEventListener('click', (e) => {
+    if (e.target.closest('button')) { state.changes = null; draw(); }
+  });
   root.querySelectorAll('.est-views button').forEach((b) => b.addEventListener('click', () => {
     state.view = b.dataset.view;
     state.open.clear();
@@ -89,7 +142,9 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     const d = e.target;
     if (d.tagName !== 'DETAILS') return;
     if (d.open) state.open.add(d.dataset.name); else state.open.delete(d.dataset.name);
+    saveUi();
   }, true);
+  const saveUi = () => session.set(UI, { view: state.view, open: [...state.open], collapsed: state.collapsed });
 
   // ── price editing ──
   const fileLine = (id) => costs.lines.find((l) => l.id === id);
@@ -101,12 +156,12 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     else state.prices[id] = cur;
     savePrices(state.prices);
   }
-  function refresh(keepFocus) {
+  function refresh(keepFocus, why = 'edit') {
     // redraw, then put the cursor back where it was (the same box in the same group)
     const a = document.activeElement;
     const focus = keepFocus && a && a.matches('input[data-id]') && root.contains(a)
       ? { id: a.dataset.id, part: a.dataset.part, group: a.closest('details')?.dataset.name, caret: a.selectionStart, text: a.value } : null;
-    recompute();
+    recompute(why);
     draw();
     if (!focus) return;
     const sel = `details[data-name="${CSS.escape(focus.group || '')}"] input[data-id="${CSS.escape(focus.id)}"][data-part="${focus.part}"]`;
@@ -161,10 +216,22 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     }
   });
 
-  function recompute() {
-    take = take && take.phase === state.phase ? take : takeoff({ phase: state.phase });   // the house only changes with the phase
+  /**
+   * why: 'load' (page opened or reloaded after a house save), 'file' (costs.json
+   * saved), 'phase', or 'edit' (you typed a price). After a load or a file save,
+   * compare with the last estimate this tab saw for the same phase and list what moved.
+   */
+  function recompute(why = 'edit') {
+    take = take && take.phase === state.phase ? take : takeoff({ phase: state.phase });   // the house only changes with the phase / on reload
     result = estimate(costs, take, state.prices);
     window.__estimate = result;                       // for automated checks
+    const last = session.get(LAST) || {};
+    const prev = last[state.phase];
+    if ((why === 'load' || why === 'file') && prev && Math.abs(prev.total - result.total) > 0.5) {
+      state.changes = { why, ...diffEstimates(prev, result) };
+    } else if (why === 'phase') state.changes = null;
+    last[state.phase] = snapshot(result);
+    session.set(LAST, last);
   }
 
   function lineRow(l) {
@@ -191,6 +258,16 @@ export function mountEstimate(root, { phase = 1 } = {}) {
 
   function draw() {
     const e = result;
+    saveUi();
+    const ch = state.changes;
+    $('.est-change').hidden = !ch;
+    if (ch) {
+      const sign = (v) => (v >= 0 ? '+' : '−') + usd.format(Math.abs(v));
+      $('.est-change').innerHTML = `<div class="ch-head"><b class="${ch.delta >= 0 ? 'up' : 'down'}">${ch.delta >= 0 ? '▲' : '▼'} ${sign(ch.delta)}</b>
+          since your last ${ch.why === 'file' ? 'cost table' : 'house'} change <button title="Dismiss">✕</button></div>
+        <ul>${ch.lines.map((c) => `<li><span>${esc(c.item)}${c.why ? ` <em>${esc(c.why)}</em>` : ''}</span><span>${sign(c.delta)}</span></li>`).join('')}
+        ${ch.more ? `<li class="more">…and ${ch.more} more line${ch.more > 1 ? 's' : ''}</li>` : ''}</ul>`;
+    }
     root.classList.toggle('collapsed', state.collapsed);
     $('.est-toggle').setAttribute('aria-expanded', String(!state.collapsed));
     $('.est-toggle').textContent = state.collapsed ? 'Show ▾' : 'Hide ▴';
@@ -232,12 +309,23 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     }).join('');
   }
 
-  recompute();
+  recompute('load');
   draw();
+
+  // Saving costs.json: swap the prices in place, no reload (your price edits stay on top)
+  if (import.meta.hot) {
+    import.meta.hot.accept('../config/costs.json', (mod) => {
+      if (!mod) return;
+      costs = mod.default;
+      state.prices = prunePrices(state.prices);
+      savePrices(state.prices);
+      refresh(false, 'file');
+    });
+  }
 
   return {
     /** Follow the Phase toggle. */
-    setPhase(ph) { state.phase = ph; recompute(); draw(); },
+    setPhase(ph) { if (ph === state.phase) return; state.phase = ph; recompute('phase'); draw(); },
     get result() { return result; },
   };
 }
