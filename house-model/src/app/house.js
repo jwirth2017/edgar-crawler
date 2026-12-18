@@ -5,6 +5,7 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { floors, build, stair, exterior, finishLevels, doors } from '../config/house.js';
 import { deriveWalls, allRooms, roomAt, fmtFeet } from '../model/layout.js';
 import { furniture } from './furniture.js';
+import { resolveFinish } from '../model/finish.js';
 
 export const LEVELS = ['basement', 'main', 'upper'];
 const EPS = 1e-6;
@@ -21,12 +22,7 @@ const FL = (key) => floors[key] || EXTRA[key];
 
 /** Finish level for a room: the floor's level, or 'unfinished', plus the room's own overrides. */
 export function finishOf(levelKey, room) {
-  const lvlName = room && room.finished === false && !room.stair ? 'unfinished' : FL(levelKey).finish || 'better';
-  const lvl = finishLevels[lvlName];
-  const o = (room && room.finish) || {};
-  const floorName = o.floor
-    || (room && lvl.floors[room.id]) || (room && lvl.floors[room.use]) || lvl.floors.default;
-  return { level: lvlName, floor: floorName, walls: o.walls || lvl.walls || null, ceiling: o.ceiling || lvl.ceiling || null, roughIn: !!o.roughIn, ...lvl };
+  return resolveFinish(FL(levelKey), room);
 }
 
 /** Cabinet / counter / fixture materials for furniture in a room. */
