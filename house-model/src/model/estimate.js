@@ -35,6 +35,7 @@ export function estimate(costs, take, prices = {}) {
       ...src, qtyKey: src.qty, unitPrice: unit, unitTotal, qty, ...amt,
       total: money(amt.material + amt.labor + amt.other),
       edited: !!prices[src.id],
+      placeholder: !!src.placeholder && !prices[src.id],   // a price you typed in is yours, not a placeholder
     };
   });
 

@@ -1,14 +1,51 @@
 // Estimate sidebar on the 3D page: big total, By division / By room, expandable
-// groups with every cost line. Reads src/config/costs.json and measures the
-// model with the takeoff; no Three.js here.
+// groups with every cost line, and editable unit prices that recalculate as
+// you type. Edits are kept in this browser (localStorage) until you reset
+// them; "Download costs.json" writes them into a copy of the cost table.
+// Reads src/config/costs.json and measures the model with the takeoff; no Three.js here.
 import costs from '../config/costs.json';
 import { takeoff, QTY } from '../model/takeoff.js';
 import { estimate } from '../model/estimate.js';
 
+const PARTS = ['material', 'labor', 'other'];
+const PART_LABEL = { material: 'Material', labor: 'Labor', other: 'Other' };
+const STORE = 'house-estimate-prices-v1';
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+const usd2 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
 const num = (v) => (Math.round(v * 10) / 10).toLocaleString('en-US');
 const unitShort = { 'sq ft': 'sq ft', 'linear ft': 'lf', each: 'ea' };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const plain = (v) => String(Math.round(v * 100) / 100);
+
+/** "$1,200.50" / "1200.5" / "" → number, or null if it isn't a usable price. */
+function parsePrice(text) {
+  const t = String(text).replace(/[$,\s]/g, '');
+  if (t === '') return 0;
+  if (!/^\d*\.?\d*$/.test(t) || t === '.') return null;
+  return Number(t);
+}
+
+function loadPrices() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORE) || '{}');
+    const ids = new Set(costs.lines.map((l) => l.id));
+    return Object.fromEntries(Object.entries(raw).filter(([id, v]) => ids.has(id) && v && typeof v === 'object'));
+  } catch { return {}; }
+}
+function savePrices(prices) {
+  try {
+    if (Object.keys(prices).length) localStorage.setItem(STORE, JSON.stringify(prices));
+    else localStorage.removeItem(STORE);
+  } catch { /* private mode: edits last until the page reloads */ }
+}
+
+/** The cost table with your edits written in (edited lines are no longer placeholders). */
+export function costsWithEdits(prices) {
+  const lines = costs.lines.map((l) => (prices[l.id] ? { ...l, ...prices[l.id], placeholder: false } : l));
+  const head = JSON.stringify({ _readme: costs._readme, currency: costs.currency }, null, 2).replace(/\n}$/, '');
+  const rows = lines.map((l) => '    ' + JSON.stringify(l).replace(/,"/g, ', "').replace(/":/g, '": '));
+  return `${head},\n  "lines": [\n${rows.join(',\n')}\n  ]\n}\n`;
+}
 
 export function mountEstimate(root, { phase = 1 } = {}) {
   const state = {
@@ -16,8 +53,10 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     view: 'division',
     open: new Set(),                                  // expanded group names, kept across redraws
     collapsed: matchMedia('(max-width: 1100px)').matches,
+    prices: loadPrices(),                             // { lineId: { material, labor, other } }
   };
   let result = null;
+  let take = null;
 
   root.innerHTML = `
     <div class="est-head">
@@ -29,12 +68,14 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     <div class="est-body">
       <div class="est-split"></div>
       <div class="est-warn"></div>
+      <div class="est-edits"></div>
       <div class="btns est-views" role="group" aria-label="Group the estimate">
         <button data-view="division" aria-pressed="true">By division</button>
         <button data-view="room">By room</button>
       </div>
       <div class="est-groups"></div>
-      <div class="est-foot">Prices from <code>src/config/costs.json</code> · quantities measured from the model.</div>
+      <div class="est-foot">Prices from <code>src/config/costs.json</code> · quantities measured from the model.
+        Type in the M / L / O boxes to change a unit price ($ per unit) for the whole house.</div>
     </div>`;
   const $ = (sel) => root.querySelector(sel);
 
@@ -50,21 +91,101 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     if (d.open) state.open.add(d.dataset.name); else state.open.delete(d.dataset.name);
   }, true);
 
+  // ── price editing ──
+  const fileLine = (id) => costs.lines.find((l) => l.id === id);
+  function setPrice(id, part, value) {
+    const src = fileLine(id);
+    const cur = { ...Object.fromEntries(PARTS.map((p) => [p, Number(src[p]) || 0])), ...(state.prices[id] || {}) };
+    cur[part] = value;
+    if (PARTS.every((p) => cur[p] === (Number(src[p]) || 0))) delete state.prices[id];   // back to the file's price
+    else state.prices[id] = cur;
+    savePrices(state.prices);
+  }
+  function refresh(keepFocus) {
+    // redraw, then put the cursor back where it was (the same box in the same group)
+    const a = document.activeElement;
+    const focus = keepFocus && a && a.matches('input[data-id]') && root.contains(a)
+      ? { id: a.dataset.id, part: a.dataset.part, group: a.closest('details')?.dataset.name, caret: a.selectionStart, text: a.value } : null;
+    recompute();
+    draw();
+    if (!focus) return;
+    const sel = `details[data-name="${CSS.escape(focus.group || '')}"] input[data-id="${CSS.escape(focus.id)}"][data-part="${focus.part}"]`;
+    const el = root.querySelector(sel) || root.querySelector(`input[data-id="${CSS.escape(focus.id)}"][data-part="${focus.part}"]`);
+    if (el) { el.value = focus.text; el.focus(); try { el.setSelectionRange(focus.caret, focus.caret); } catch { /* not a text box */ } }
+  }
+  $('.est-groups').addEventListener('input', (e) => {
+    const box = e.target;
+    if (!box.matches('input[data-id]')) return;
+    const v = parsePrice(box.value);
+    box.classList.toggle('bad', v === null);
+    if (v === null) return;                          // keep typing; nothing changes until it's a number
+    setPrice(box.dataset.id, box.dataset.part, v);
+    refresh(true);
+  });
+  $('.est-groups').addEventListener('focusout', (e) => {
+    // tidy a box when you leave it ("1,200." → "1200"; an unusable entry goes back to the price in use)
+    const box = e.target;
+    if (!box.matches('input[data-id]')) return;
+    const line = result.lines.find((l) => l.id === box.dataset.id);
+    if (line) box.value = plain(line.unitPrice[box.dataset.part]);
+    box.classList.remove('bad');
+  });
+  $('.est-groups').addEventListener('keydown', (e) => {
+    if (e.target.matches('input[data-id]') && e.key === 'Enter') e.target.blur();
+    e.stopPropagation();                               // don't let typing drive the walkthrough keys
+  });
+  $('.est-groups').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-reset]');
+    if (!b) return;
+    delete state.prices[b.dataset.reset];
+    savePrices(state.prices);
+    refresh(false);
+  });
+  $('.est-edits').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.act === 'reset') {
+      if (!confirm(`Put all ${Object.keys(state.prices).length} edited prices back to the values in costs.json?`)) return;
+      state.prices = {};
+      savePrices(state.prices);
+      refresh(false);
+    } else if (b.dataset.act === 'download') {
+      const blob = new Blob([costsWithEdits(state.prices)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'costs.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+  });
+
   function recompute() {
-    result = estimate(costs, takeoff({ phase: state.phase }));
+    take = take && take.phase === state.phase ? take : takeoff({ phase: state.phase });   // the house only changes with the phase
+    result = estimate(costs, take, state.prices);
     window.__estimate = result;                       // for automated checks
   }
 
   function lineRow(l) {
     const zero = !l.qty;
     const unit = unitShort[l.unit] || l.unit;
+    const per = l.qtyKey === 'one' ? '' : `/${unit}`;
     const qtyText = l.qtyKey === 'one' ? 'lump sum' : `${num(l.qty)} ${unit}`;
     const how = QTY[l.qtyKey] ? QTY[l.qtyKey][1] : l.qtyKey;
-    return `<li class="${zero ? 'zero' : ''}" title="${esc(how)}${l.note ? ' · ' + esc(l.note) : ''}">
-      <span class="li-item">${esc(l.item)}${l.placeholder ? '<sup title="placeholder price">*</sup>' : ''}</span>
+    const src = fileLine(l.id);
+    const boxes = PARTS.map((p) => {
+      const changed = l.edited && l.unitPrice[p] !== (Number(src[p]) || 0);
+      return `<label class="${changed ? 'changed' : ''}" title="${PART_LABEL[p]} $${per}${changed ? ` · file: ${usd2.format(Number(src[p]) || 0)}` : ''}">
+        <span>${p[0].toUpperCase()}</span><input data-id="${esc(l.id)}" data-part="${p}" inputmode="decimal" autocomplete="off"
+          aria-label="${PART_LABEL[p]} price for ${esc(l.item)}" value="${plain(l.unitPrice[p])}"></label>`;
+    }).join('');
+    return `<li class="${zero ? 'zero' : ''}${l.edited ? ' edited' : ''}">
+      <span class="li-item" title="${esc(how)}${l.note ? ' · ' + esc(l.note) : ''}">${esc(l.item)}${l.placeholder ? '<sup title="placeholder price">*</sup>' : ''}${l.edited ? ' <em>edited</em>' : ''}</span>
       <span class="li-amt">${usd.format(l.total)}</span>
-      <span class="li-calc">${qtyText} × ${usd.format(l.unitTotal).replace('.00', '')}${l.qtyKey === 'one' ? '' : '/' + unit}
-        <span class="li-parts">M ${usd.format(l.unitPrice.material)} · L ${usd.format(l.unitPrice.labor)} · O ${usd.format(l.unitPrice.other)}</span></span>
+      <span class="li-calc">${qtyText} × ${usd2.format(l.unitTotal)}${per}
+        ${l.edited ? `<button class="li-reset" data-reset="${esc(l.id)}" title="Back to the price in costs.json">↺ file price</button>` : ''}</span>
+      <span class="li-prices">${boxes}</span>
     </li>`;
   }
 
@@ -75,12 +196,22 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     $('.est-toggle').textContent = state.collapsed ? 'Show ▾' : 'Hide ▴';
     $('.est-total').textContent = usd.format(e.total);
     $('.est-sub').textContent = `${usd.format(e.total / e.finishedArea)} per finished sq ft · Phase ${e.phase}`;
-    $('.est-split').innerHTML = ['material', 'labor', 'other']
-      .map((p) => `<span><i class="sw sw-${p}"></i>${p[0].toUpperCase() + p.slice(1)} ${usd.format(e[p])}</span>`).join('');
+    $('.est-split').innerHTML = PARTS
+      .map((p) => `<span><i class="sw sw-${p}"></i>${PART_LABEL[p]} ${usd.format(e[p])}</span>`).join('');
     $('.est-warn').innerHTML = e.placeholders
       ? `<b>${e.placeholders}</b> of ${e.lines.filter((l) => l.total).length} lines use <b>placeholder prices</b> (marked *). Rough order of magnitude, not a quote.`
       : '';
     $('.est-warn').hidden = !e.placeholders;
+    const nEdits = Object.keys(state.prices).length;
+    if (nEdits) {
+      const base = estimate(costs, take).total;
+      const diff = e.total - base;
+      $('.est-edits').innerHTML = `<div><b>${nEdits}</b> price${nEdits > 1 ? 's' : ''} edited in this browser
+          (${diff >= 0 ? '+' : '−'}${usd.format(Math.abs(diff))} vs costs.json)</div>
+        <div class="btns"><button data-act="download" title="A copy of costs.json with your prices in it">Download costs.json</button>
+          <button data-act="reset">Reset all to file</button></div>`;
+    } else $('.est-edits').innerHTML = '';
+    $('.est-edits').hidden = !nEdits;
     root.querySelectorAll('.est-views button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
 
     const groups = state.view === 'division' ? e.byDivision : e.byRoom;
@@ -88,9 +219,10 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     $('.est-groups').innerHTML = groups.map((g) => {
       const lines = state.view === 'room' ? [...g.lines].sort((a, b) => b.total - a.total) : g.lines;
       const empty = !g.total;
+      const edited = g.lines.some((l) => l.edited);
       return `<details data-name="${esc(g.name)}" ${state.open.has(g.name) ? 'open' : ''} class="${empty ? 'zero' : ''}">
         <summary>
-          <span class="g-name">${esc(g.name)}</span>
+          <span class="g-name">${esc(g.name)}${edited ? ' <i class="g-dot" title="has edited prices"></i>' : ''}</span>
           <span class="g-amt">${usd.format(g.total)}</span>
           <span class="g-bar"><i style="width:${(100 * g.total / max).toFixed(1)}%"></i></span>
         </summary>
