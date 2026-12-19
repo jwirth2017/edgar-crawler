@@ -8,7 +8,7 @@
 //   warnings, notes
 // The quantity keys are the `qty` names used in src/config/costs.json; QTY
 // below says what each one measures.
-import { floors, exterior, site, phases, build, grandStair } from '../config/house.js';
+import * as current from '../config/house.js';
 import { allRooms, deriveWalls, roomAt } from './layout.js';
 import { resolveFinish, roomInPhase } from './finish.js';
 
@@ -99,7 +99,7 @@ const polyArea = (pts) => Math.abs(pts.reduce((s, [x, y], i) => {
 }, 0)) / 2;
 
 /** Height of an opening, and the part of it below `z` (for the wainscot band). */
-function openingSize(o) {
+function openingSize(o, build) {
   const isWin = ['window', 'passthrough'].includes(o.kind);
   const sill = isWin ? (o.sill ?? (o.kind === 'passthrough' ? 3.5 : build.windowSill)) : 0;
   const head = o.head ?? (isWin ? build.windowHead : build.doorHeight);
@@ -170,6 +170,8 @@ function hip(r, abutting) {
   return { area: W * D * Math.hypot(1, s), eave };
 }
 
+const driveCache = new Map();
+
 const inPoly = (pts, x, y) => {
   let c = false;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
@@ -182,9 +184,12 @@ const inPoly = (pts, x, y) => {
 
 /**
  * Measure everything. `phase` 1 = initial build; 2 = also the pool, hot tub,
- * pool deck and pool house (and the theater finished).
+ * pool deck and pool house (and the theater finished). `cfg` = which house
+ * (default: the one in use; pass another house's config to compare).
  */
-export function takeoff({ phase = phases.default } = {}) {
+export function takeoff({ phase, cfg = current } = {}) {
+  const { floors, exterior, site, phases, build, grandStair, finishLevels } = cfg;
+  phase = phase ?? phases.default;
   const items = [];
   const warnings = [];
   const add = (key, qty, level, room) => {
@@ -216,6 +221,7 @@ export function takeoff({ phase = phases.default } = {}) {
     return exterior.roofs.find((q) => q.id === 'wing').eave - f.floor;
   };
   const ceilingOf = (key, r) => r.ceiling || levels[key].ceiling;
+  const rearY = Math.min(...floors.basement.footprint.map((f) => f.y));   // the walkout face (the rear wall)
   const manor = exterior.style === 'manor';     // all-stone walls, slate roofs
   const addRoof = (area) => { add('area.roof', area, ...HOUSE); add(manor ? 'area.roof.slate' : 'area.roof.metal', area, ...HOUSE); };
   // the main block's front and rear faces sit under the porch / deck: no stone band there
@@ -229,7 +235,7 @@ export function takeoff({ phase = phases.default } = {}) {
   for (const [key, floor] of Object.entries(levels)) {
     for (const base of allRooms(floor)) {
       const r = roomInPhase(base, phase);
-      const fin = resolveFinish(floor, r);
+      const fin = resolveFinish(floor, r, finishLevels);
       finishByRoom.set(base, { r, fin });
       if (r.void) continue;
       const name = roomName(key, r);
@@ -265,7 +271,7 @@ export function takeoff({ phase = phases.default } = {}) {
       if (ext && !covered) {
         const r = sides[0];
         const h = extHeight(key, r);
-        const walkout = key === 'basement' && w.axis === 'y' && Math.abs(w.at) < EPS;
+        const walkout = key === 'basement' && w.axis === 'y' && Math.abs(w.at - rearY) < EPS;
         if (key !== 'basement' || walkout) {
           extGross += len * h;
           add('area.extWall.gross', len * h, ...HOUSE);
@@ -303,11 +309,11 @@ export function takeoff({ phase = phases.default } = {}) {
         const owner = ext ? sides[0]?.r
           : sides.map((s) => s.r).sort((p, q) => (!!p.hall - !!q.hall) || (rectArea(p) - rectArea(q)))[0];
         const where = [key, owner ? roomName(key, owner) : 'Hall'];
-        const sz = openingSize(o);
+        const sz = openingSize(o, build);
         const hole = o.kind === 'railing' ? sz.w * build.doorHeight : sz.w * sz.h;
         const covered = ext && sharedLength({ ...w, from: o.from, to: o.to }, neighbours) > EPS;
         if (ext && !covered) {
-          const walkout = key === 'basement' && w.axis === 'y' && Math.abs(w.at) < EPS;
+          const walkout = key === 'basement' && w.axis === 'y' && Math.abs(w.at - rearY) < EPS;
           if (key !== 'basement' || walkout) add('area.extWall.net', -hole, ...HOUSE);
           if (!manor && (key === 'main' || key === 'garage') && !onPorchOrDeck(key, w, m, m)) {
             add('area.stone', -sz.w * Math.max(0, Math.min(exterior.wainscotHeight, sz.head) - sz.sill), ...HOUSE);
@@ -493,7 +499,9 @@ export function takeoff({ phase = phases.default } = {}) {
   for (const c of site.courtyard || []) add('area.gravel', c.poly ? polyArea(c.poly) : rectArea(c), ...OUT);
   // circular drive: the oval ring plus its links, less what the court / driveway already pave
   const cd = site.circleDrive;
-  if (cd) {
+  const driveKey = cd && JSON.stringify([cd, site.courtyard, dw]);
+  if (cd && driveCache.has(driveKey)) add('area.concreteDrive', driveCache.get(driveKey), ...OUT);
+  else if (cd) {
     const ring = (x, y) => {
       const q = ((x - cd.cx) / cd.rx) ** 2 + ((y - cd.cy) / cd.ry) ** 2;
       const qi = ((x - cd.cx) / (cd.rx - cd.width)) ** 2 + ((y - cd.cy) / (cd.ry - cd.width)) ** 2;
@@ -516,6 +524,7 @@ export function takeoff({ phase = phases.default } = {}) {
         if ((ring(x, y) || (cd.links || []).some((l) => inPoly(l, x, y))) && !paved(x, y)) n++;
       }
     }
+    driveCache.set(driveKey, n * step * step);   // the site doesn't change while you drag walls
     add('area.concreteDrive', n * step * step, ...OUT);
   }
   for (const f of site.furniture || []) {

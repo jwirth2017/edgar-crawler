@@ -3,9 +3,9 @@
 import { finishLevels } from '../config/house.js';
 
 /** Finish for `room` on `floor`: the floor's level (or 'unfinished') plus the room's own overrides. */
-export function resolveFinish(floor, room) {
+export function resolveFinish(floor, room, levels = finishLevels) {
   const lvlName = room && room.finished === false && !room.stair ? 'unfinished' : floor.finish || 'better';
-  const lvl = finishLevels[lvlName];
+  const lvl = levels[lvlName];
   const o = (room && room.finish) || {};
   const floorName = o.floor
     || (room && lvl.floors[room.id]) || (room && lvl.floors[room.use]) || lvl.floors.default;

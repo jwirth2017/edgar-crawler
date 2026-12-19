@@ -1,4 +1,7 @@
-import { floors, meta, build, stair, finishLevels, houseId } from './config/house.js';
+import * as house from './config/house.js';
+import { floors, meta, build, stair, finishLevels, houseId, pristine, layoutEdits } from './config/house.js';
+import { wallTargets, moveRange, setOffset, loadEdits, saveEdits, describeEdit } from './model/edits.js';
+import { mountEstimate } from './app/estimatePanel.js';
 import { deriveWalls, floorAreas, overlaps, narrowHalls, unreachable, fmtFeet } from './model/layout.js';
 import { floorPlanSVG, sitePlanSVG } from './plan/plan2d.js';
 import { mountHouseSwitch, showHouseName } from './houseSwitch.js';
@@ -14,15 +17,23 @@ const VIEWS = [
 ];
 
 const tabs = document.getElementById('tabs');
+const estimatePanel = mountEstimate(document.getElementById('estimate'), { phase: house.phases.default });
 const stage = document.getElementById('stage');
 const facts = document.getElementById('facts');
 
+let current = 'main';
 function show(key) {
+  current = key;
   for (const b of tabs.children) b.setAttribute('aria-pressed', String(b.dataset.key === key));
   stage.innerHTML = key === 'site' ? sitePlanSVG() : floorPlanSVG(key);
   stage.dataset.view = key;
+  drawEditLayer();
+  editBtn.hidden = key === 'site';
   try { history.replaceState(null, '', `?house=${houseId}&view=${key}`); } catch { /* sandboxed frame */ }
+  showFacts(key);
+}
 
+function showFacts(key) {
   if (key === 'site') {
     facts.innerHTML = '<span>Front of the house faces east (bottom of the page). The lot falls to the west so the basement walks out to the patio and pool.</span>';
     return;
@@ -55,5 +66,195 @@ for (const v of VIEWS) {
   tabs.appendChild(b);
 }
 
+
+// ═════════════════════════ drag-to-edit walls ═════════════════════════
+// Edit layout on: every wall gets a grab line. Drag an inside wall to resize the
+// rooms on both sides; drag an outside wall to move that face of the house on
+// every floor (roofs, windows, porch / deck / turret go with it). Moves snap to
+// 6". Each move is saved in this browser and replayed whenever a page loads.
+const SNAP = 0.5;
+const NS = 'http://www.w3.org/2000/svg';
+const editBtn = document.getElementById('editBtn');
+const editBar = document.getElementById('editBar');
+const tip = document.getElementById('dragTip');
+let editing = false;
+let edits = loadEdits(houseId);
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+const ft = (v) => fmtFeet(Math.round(v * 12) / 12);
+
+function setEditing(on) {
+  editing = on;
+  document.body.classList.toggle('editing', on);
+  editBtn.setAttribute('aria-pressed', String(on));
+  editBtn.textContent = on ? 'Done editing' : 'Edit layout';
+  try { sessionStorage.setItem('house-plans-editing', on ? '1' : ''); } catch { /* no storage */ }
+  drawEditLayer();
+  drawEditBar();
+}
+editBtn.addEventListener('click', () => setEditing(!editing));
+
+/** Room names on the wall (for the tip and the edit list). */
+const roomNames = (T, level) => [...new Set(T.start.rects
+  .filter((r) => r.obj.name && !r.obj.void && floors[level].rooms.includes(r.obj)).map((r) => r.obj.name))];
+
+function drawEditLayer() {
+  const svg = stage.querySelector('svg');
+  if (!svg || !editing || current === 'site') return;
+  const g = document.createElementNS(NS, 'g');
+  g.setAttribute('class', 'edit-layer');
+  deriveWalls(floors[current]).walls.forEach((w, i) => {
+    const l = document.createElementNS(NS, 'line');
+    const [x1, y1, x2, y2] = w.axis === 'x' ? [w.at, w.from, w.at, w.to] : [w.from, w.at, w.to, w.at];
+    Object.entries({ x1, y1, x2, y2 }).forEach(([k, v]) => l.setAttribute(k, v));
+    l.setAttribute('class', `wall-hit ${w.axis === 'x' ? 'ew' : 'ns'} ${w.kind}`);
+    l.dataset.i = i;
+    const t = document.createElementNS(NS, 'title');
+    t.textContent = `${w.kind === 'exterior' ? 'Outside wall — moves this face on every floor' : 'Wall'} · drag to move`;
+    l.appendChild(t);
+    g.appendChild(l);
+  });
+  svg.appendChild(g);
+}
+
+let drag = null;
+const toPlan = (e) => {
+  const svg = stage.querySelector('svg');
+  const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  return { x: p.x, y: p.y };
+};
+stage.addEventListener('pointerdown', (e) => {
+  const hit = e.target.closest && e.target.closest('.wall-hit');
+  if (!editing || !hit) return;
+  const w = deriveWalls(floors[current]).walls[Number(hit.dataset.i)];
+  const wall = { level: current, axis: w.axis, at: w.at, from: w.from, to: w.to, ext: w.kind === 'exterior' };
+  const T = wallTargets(house, wall);
+  if (!T.count) return;
+  e.preventDefault();
+  stage.setPointerCapture(e.pointerId);
+  const p = toPlan(e);
+  drag = { wall, T, range: moveRange(T), start: w.axis === 'x' ? p.x : p.y, by: 0, names: roomNames(T, current),
+    before: estimatePanel.result.total, raf: 0 };
+  document.body.classList.add('dragging');
+  update(e);
+});
+function update(e) {
+  const p = toPlan(e);
+  const [lo, hi] = drag.range;
+  const raw = (drag.wall.axis === 'x' ? p.x : p.y) - drag.start;
+  const by = Math.min(hi, Math.max(lo, Math.round(raw / SNAP) * SNAP));
+  if (by !== drag.by) {
+    drag.by = by;
+    setOffset(drag.T, by);
+    cancelAnimationFrame(drag.raf);
+    drag.raf = requestAnimationFrame(() => { if (drag) redraw(); });
+  }
+  tip.style.left = `${e.clientX + 14}px`;
+  tip.style.top = `${e.clientY + 14}px`;
+  tip.hidden = false;
+  drawTip();
+}
+function drawTip() {
+  const { T, by, names, wall } = drag;
+  const L = T.A.len;
+  const rooms = T.start.rects.filter((r) => floors[wall.level].rooms.includes(r.obj) && !r.obj.void && !r.obj.hall).slice(0, 3);
+  const sizes = rooms.map((r) => `${r.obj.name}: ${ft(r.len)} → <b>${ft(r.obj[L])}</b>`).join('<br>');
+  const d = estimatePanel.result.total - drag.before;
+  tip.innerHTML = `<div>${wall.ext ? 'Outside wall' : T.structural ? 'Wall on the building line' : 'Wall'} · ${by >= 0 ? '+' : '−'}${ft(Math.abs(by))}</div>
+    ${sizes ? `<div class="sz">${sizes}</div>` : ''}${T.structural ? '<div class="sz">moves on every floor, with the roof</div>' : ''}
+    <div class="cost ${d > 0.5 ? 'up' : d < -0.5 ? 'down' : ''}">${Math.abs(d) < 0.5 ? 'no cost change' : `${d > 0 ? '+' : '−'}${usd.format(Math.abs(d))}`}</div>`;
+  void names;
+}
+function redraw() {
+  stage.innerHTML = floorPlanSVG(current);
+  drawEditLayer();
+  const svg = stage.querySelector('svg');
+  // highlight the wall being dragged at its new position
+  const w = drag.wall;
+  const at = w.at + drag.by;
+  const l = document.createElementNS(NS, 'line');
+  const [x1, y1, x2, y2] = w.axis === 'x' ? [at, w.from, at, w.to] : [w.from, at, w.to, at];
+  Object.entries({ x1, y1, x2, y2 }).forEach(([k, v]) => l.setAttribute(k, v));
+  l.setAttribute('class', 'wall-drag');
+  svg.appendChild(l);
+  estimatePanel.layoutChanged();
+  showFacts(current);
+  drawTip();
+}
+stage.addEventListener('pointermove', (e) => { if (drag) update(e); });
+function endDrag(e, cancel) {
+  if (!drag) return;
+  cancelAnimationFrame(drag.raf);
+  const d = drag;
+  if (cancel) setOffset(d.T, 0);
+  drag = null;
+  tip.hidden = true;
+  document.body.classList.remove('dragging');
+  try { stage.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+  if (!cancel && d.by) {
+    edits.push({ ...d.wall, by: d.by, names: d.names.slice(0, 3).join(' / ') });
+    saveEdits(houseId, edits);
+  }
+  show(current);
+  estimatePanel.layoutChanged();
+  drawEditBar();
+}
+stage.addEventListener('pointerup', (e) => endDrag(e, false));
+stage.addEventListener('pointercancel', (e) => endDrag(e, true));
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && drag) endDrag(e, true); });
+
+/** Every number your edits changed, room by room, to copy into the config file. */
+function changedNumbers() {
+  if (!pristine) return [];
+  const out = [];
+  const keys = ['x', 'y', 'w', 'd'];
+  const cmp = (label, a, b, ks = keys) => {
+    const ch = ks.filter((k) => typeof a[k] === 'number' && Math.abs(a[k] - b[k]) > 1e-6);
+    if (ch.length) out.push(`${label}: ${ch.map((k) => `${k} ${+a[k].toFixed(3)} → ${+b[k].toFixed(3)}`).join(', ')}`);
+  };
+  for (const [k, f] of Object.entries(floors)) {
+    const P = pristine.floors[k];
+    if (!P || !f.rooms) continue;
+    f.rooms.forEach((r, i) => cmp(`${k} · room '${r.id}'`, P.rooms[i], r));
+    (f.footprint || []).forEach((r, i) => cmp(`${k} · footprint[${i}]`, P.footprint[i], r));
+    (f.openings || []).forEach((o, i) => cmp(`${k} · opening ${o.kind} (${o.on} = ${P.openings[i].at}, ${P.openings[i].from}–${P.openings[i].to})`, P.openings[i], o, ['at']));
+  }
+  (house.exterior.roofs || []).forEach((r, i) => cmp(`roof '${r.id}'`, pristine.exterior.roofs[i], r, [...keys, 'wallY']));
+  for (const k of ['porch', 'deck', 'turret']) if (house.exterior[k]) cmp(k, pristine.exterior[k], house.exterior[k], [...keys, 'cy']);
+  if (house.stair && pristine.stair) cmp('stair', pristine.stair, house.stair);
+  return out;
+}
+
+function drawEditBar() {
+  editBar.hidden = !editing && !edits.length;
+  if (editBar.hidden) return;
+  const skipped = layoutEdits.skipped.length;
+  const nums = changedNumbers();
+  editBar.innerHTML = `
+    <div class="eb-head">
+      <b>${edits.length ? `${edits.length} layout edit${edits.length > 1 ? 's' : ''}` : 'Drag any wall'}</b>
+      <span class="eb-help">${editing ? 'Drag a wall to move it (snaps to 6"). Inside walls resize the rooms on both sides; outside walls move that face of the house on every floor. Esc cancels a drag.' : 'Kept in this browser; the 3D model shows them too.'}</span>
+      <span class="eb-btns">
+        ${edits.length ? '<button data-act="undo">Undo last</button><button data-act="copy" title="The changed numbers, to type into the config file">Copy changed numbers</button><button data-act="reset">Reset layout</button>' : ''}
+      </span>
+    </div>
+    ${skipped ? `<div class="warn">⚠ ${skipped} saved edit${skipped > 1 ? 's' : ''} no longer fit the config file and were skipped.</div>` : ''}
+    ${edits.length ? `<ol>${edits.map((e) => `<li>${describeEdit(e, e.names)}</li>`).join('')}</ol>` : ''}
+    ${nums.length ? `<details><summary>Changed numbers (${nums.length})</summary><pre>${nums.join('\n')}</pre></details>` : ''}
+    <div class="eb-note">Furniture stays where it is · the config file (<code>src/config/${houseId}.js</code>) is not changed.</div>`;
+}
+editBar.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const reload = () => { location.search = `?house=${houseId}&view=${current}`; };
+  if (b.dataset.act === 'undo') { edits.pop(); saveEdits(houseId, edits); reload(); }
+  if (b.dataset.act === 'reset' && confirm(`Undo all ${edits.length} layout edits and go back to ${houseId}.js?`)) { saveEdits(houseId, []); reload(); }
+  if (b.dataset.act === 'copy') {
+    const text = changedNumbers().join('\n');
+    navigator.clipboard?.writeText(text).then(() => { b.textContent = 'Copied ✓'; }, () => prompt('Copy these:', text));
+  }
+});
+
 const initial = new URLSearchParams(location.search).get('view');
 show(VIEWS.some((v) => v.key === initial) ? initial : 'main');
+try { if (sessionStorage.getItem('house-plans-editing')) setEditing(true); } catch { /* no storage */ }
+drawEditBar();

@@ -96,11 +96,36 @@ All prices start as **placeholders**: rough national averages for an order of ma
 not a quote. The takeoff measures to wall centerlines (like the plans page); the center
 cross gable's roof area is approximate.
 
+## Drag to edit the layout
+
+On the plans page, press **Edit layout** and drag any wall (moves snap to 6"):
+
+- **Inside wall:** resizes the rooms on both sides.
+- **Outside wall:** moves that face of the house on every floor. The roof, the windows in that
+  wall, and the porch / deck / turret / gables on that face go with it.
+- **The line where two blocks meet** (two-story block / one-story wing) is moved like an
+  outside wall, so the floors stay stacked and the roofs follow.
+
+While you drag, a tip shows the new room sizes and the cost change, and the estimate beside the
+plan updates live. Edits are kept in this browser, per house, and the 3D view shows them too
+(an open 3D tab reloads in place). The estimate shows what your edits changed compared with
+the config file. **Undo last**, **Reset layout**, and **Copy changed numbers** (every changed
+x / y / w / d, to type into `src/config/farmhouse.js` or `arrowhead.js` to keep them for good)
+are in the bar above the plan. Furniture stays where it is. The config files are never
+changed by the editor.
+
+## Compare the houses
+
+**Compare** in the estimate shows this house next to the other one, division by division,
+with totals, cost per finished sq ft and the difference. Both use the same `costs.json` and
+your price edits; each uses its own layout edits.
+
 ## Code map
 
 | File | What it does |
 |---|---|
 | `src/config/farmhouse.js`, `arrowhead.js` | All dimensions and positions, one file per house |
+| `src/model/edits.js` | Wall moves from the plans-page editor: what a drag moves, replaying saved edits |
 | `src/config/house.js` | Picks the house (`?house=`, the House menu, or `--house` / `HOUSE=` in the scripts) |
 | `src/model/layout.js` | Walls, hallways, areas and plan checks from the room rectangles |
 | `src/model/terrain.js` | Ground height anywhere on the site (shared by the mesh and the walkthrough) |

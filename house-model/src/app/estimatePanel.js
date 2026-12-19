@@ -6,10 +6,11 @@
 // house config reloads the page (the 3D has to be rebuilt) and the panel comes
 // back as it was. Either way a note under the total says what changed.
 // Reads src/config/costs.json and measures the model with the takeoff; no Three.js here.
+import './estimate.css';
 import costsFile from '../config/costs.json';
 import { takeoff, QTY } from '../model/takeoff.js';
 import { estimate, estimateCSV } from '../model/estimate.js';
-import { houseId } from '../config/house.js';
+import { houseId, houses, pristine, loadHouse } from '../config/house.js';
 
 const PARTS = ['material', 'labor', 'other'];
 const PART_LABEL = { material: 'Material', labor: 'Labor', other: 'Other' };
@@ -110,7 +111,7 @@ export function mountEstimate(root, { phase = 1 } = {}) {
   const ui = session.get(UI) || {};
   const state = {
     phase,
-    view: ui.view === 'room' ? 'room' : 'division',
+    view: ['room', 'compare'].includes(ui.view) ? ui.view : 'division',
     open: new Set(ui.open || []),                     // expanded group names, kept across redraws and reloads
     collapsed: typeof ui.collapsed === 'boolean' ? ui.collapsed : matchMedia('(max-width: 1100px)').matches,
     prices: loadPrices(),                             // { lineId: { material, labor, other } }
@@ -127,6 +128,7 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     <div class="est-total"></div>
     <div class="est-sub"></div>
     <div class="est-change" hidden></div>
+    <div class="est-layout" hidden></div>
     <div class="est-body">
       <div class="est-split"></div>
       <div class="est-warn"></div>
@@ -134,6 +136,7 @@ export function mountEstimate(root, { phase = 1 } = {}) {
       <div class="btns est-views" role="group" aria-label="Group the estimate">
         <button data-view="division" aria-pressed="true">By division</button>
         <button data-view="room">By room</button>
+        <button data-view="compare" title="This house next to the other one, division by division"${houses.length < 2 ? ' hidden' : ''}>Compare</button>
         <button class="est-csv" title="Every line, split by room, with quantities and unit prices — opens in Excel / Google Sheets">Export CSV</button>
       </div>
       <div class="est-groups"></div>
@@ -244,6 +247,50 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     } else if (why === 'phase') state.changes = null;
     last[state.phase] = snapshot(result);
     session.set(LAST, last);
+    // walls dragged on the plans page: compare with the house as its config file has it
+    if (pristine) {
+      if (!baseTake || baseTake.phase !== state.phase) baseTake = takeoff({ phase: state.phase, cfg: pristine });
+      const base = estimate(costs, baseTake, state.prices);
+      const d = diffEstimates(snapshot(base), result);
+      state.layout = d.lines.length || Math.abs(d.delta) > 0.5 ? d : null;
+    }
+  }
+  let baseTake = null;
+
+  // ── compare with the other house ──
+  const other = { id: (houses.find((h) => h.id !== houseId) || {}).id, mod: null, take: null, loading: false };
+  const nameOf = (id) => (houses.find((h) => h.id === id) || { name: id }).name;
+  function compareHTML() {
+    if (!other.id) return '<div class="g-note">Only one house is set up.</div>';
+    if (!other.mod) {
+      if (!other.loading) {
+        other.loading = true;
+        loadHouse(other.id).then((m) => { other.mod = m; draw(); })
+          .catch((err) => { other.error = String(err); draw(); });
+      }
+      return `<div class="g-note">${other.error ? 'Could not load the other house: ' + esc(other.error) : 'Measuring the other house…'}</div>`;
+    }
+    if (!other.take || other.take.phase !== state.phase) other.take = takeoff({ phase: state.phase, cfg: other.mod });
+    const a = result;
+    const b = estimate(costs, other.take, state.prices);
+    const names = [...new Set([...a.byDivision, ...b.byDivision].map((g) => g.name))]
+      .sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
+    const amt = (e, n) => (e.byDivision.find((g) => g.name === n) || { total: 0 }).total;
+    const sign = (v) => (Math.abs(v) < 0.5 ? '—' : (v > 0 ? '+' : '−') + usd.format(Math.abs(v)));
+    const cls = (v) => (Math.abs(v) < 0.5 ? '' : v > 0 ? 'up' : 'down');
+    const card = (e, id, me) => `<div class="${me ? 'this' : ''}"><div class="nm">${esc(nameOf(id))}${me ? ' · this house' : ''}</div>
+      <div class="tt">${usd.format(e.total)}</div>
+      <div class="sf">${usd.format(e.total / e.finishedArea)}/sq ft · ${num(e.finishedArea)} sq ft finished</div></div>`;
+    const d = a.total - b.total;
+    return `<div class="est-cmp">
+      <div class="est-cmp-head">${card(a, houseId, true)}${card(b, other.id, false)}</div>
+      <div class="est-cmp-diff">This house is <b class="${cls(d)}">${usd.format(Math.abs(d))} ${d >= 0 ? 'more' : 'less'}</b>
+        than ${esc(nameOf(other.id))} (${d >= 0 ? '+' : '−'}${Math.abs(100 * d / b.total).toFixed(1)}%), Phase ${state.phase}.</div>
+      <table><thead><tr><th>Division</th><th>This</th><th>Other</th><th>Diff.</th></tr></thead>
+      <tbody>${names.map((n) => { const x = amt(a, n); const y = amt(b, n); return `<tr><td>${esc(n)}</td><td>${usd.format(x)}</td><td>${usd.format(y)}</td><td class="${cls(x - y)}">${sign(x - y)}</td></tr>`; }).join('')}</tbody>
+      <tfoot><tr><td>Total</td><td>${usd.format(a.total)}</td><td>${usd.format(b.total)}</td><td class="${cls(d)}">${sign(d)}</td></tr></tfoot></table>
+      <div class="g-note">Same cost table and price edits for both · each house with its own layout edits ·
+        <a href="?house=${esc(other.id)}">open ${esc(nameOf(other.id))} →</a></div></div>`;
   }
 
   function lineRow(l) {
@@ -280,6 +327,15 @@ export function mountEstimate(root, { phase = 1 } = {}) {
         <ul>${ch.lines.map((c) => `<li><span>${esc(c.item)}${c.why ? ` <em>${esc(c.why)}</em>` : ''}</span><span>${sign(c.delta)}</span></li>`).join('')}
         ${ch.more ? `<li class="more">…and ${ch.more} more line${ch.more > 1 ? 's' : ''}</li>` : ''}</ul>`;
     }
+    const lay = state.layout;
+    $('.est-layout').hidden = !lay;
+    if (lay) {
+      const sign = (v) => (v >= 0 ? '+' : '−') + usd.format(Math.abs(v));
+      $('.est-layout').innerHTML = `<div class="ch-head"><b class="${lay.delta >= 0 ? 'up' : 'down'}">${lay.delta >= 0 ? '▲' : '▼'} ${sign(lay.delta)}</b>
+          <span>from your layout edits, vs ${esc(houseId)}.js</span></div>
+        <ul>${lay.lines.map((c) => `<li><span>${esc(c.item)}${c.why ? ` <em>${esc(c.why)}</em>` : ''}</span><span>${sign(c.delta)}</span></li>`).join('')}
+        ${lay.more ? `<li class="more">…and ${lay.more} more line${lay.more > 1 ? 's' : ''}</li>` : ''}</ul>`;
+    }
     root.classList.toggle('collapsed', state.collapsed);
     $('.est-toggle').setAttribute('aria-expanded', String(!state.collapsed));
     $('.est-toggle').textContent = state.collapsed ? 'Show ▾' : 'Hide ▴';
@@ -303,6 +359,7 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     $('.est-edits').hidden = !nEdits;
     root.querySelectorAll('.est-views button[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
 
+    if (state.view === 'compare') { $('.est-groups').innerHTML = compareHTML(); return; }
     const groups = state.view === 'division' ? e.byDivision : e.byRoom;
     const max = Math.max(...groups.map((g) => g.total), 1);
     $('.est-groups').innerHTML = groups.map((g) => {
@@ -339,5 +396,7 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     /** Follow the Phase toggle. */
     setPhase(ph) { if (ph === state.phase) return; state.phase = ph; recompute('phase'); draw(); },
     get result() { return result; },
+    /** The house's walls moved (plans page drag): measure it again. */
+    layoutChanged() { take = null; recompute('layout'); draw(); },
   };
 }

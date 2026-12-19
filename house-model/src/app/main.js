@@ -14,6 +14,7 @@ import { Walker } from './walk.js';
 import { buildGarage } from './garage.js';
 import { mountEstimate } from './estimatePanel.js';
 import { houseId } from '../config/house.js';
+import { editsKey } from '../model/edits.js';
 import { mountHouseSwitch, showHouseName } from '../houseSwitch.js';
 
 showHouseName('3D model');
@@ -367,17 +368,23 @@ if (q.get('phase')) setPhase(Number(q.get('phase')) === 2 ? 2 : 1);
 if (q.get('view')) setMode(q.get('view'));
 if (q.get('preset')) { const v = views.find((p) => p.id === q.get('preset')); if (v) goPreset(v); }
 if (q.get('view') || q.get('preset')) { if (anim) { anim.ms = 1; } }
-// (see `kept` above) remember the view just before the dev server reloads
-if (import.meta.hot) {
-  import.meta.hot.on('vite:beforeFullReload', () => {
-    try {
-      sessionStorage.setItem(KEEP, JSON.stringify({
-        at: Date.now(), house: houseId, phase, mode: mode === 'walk' ? 'exterior' : mode, walked: mode === 'walk',
-        eye: camera.position.toArray(), target: controls.target.toArray(),
-      }));
-    } catch { /* no storage */ }
-  });
+// (see `kept` above) remember the view just before the page reloads
+function keepView() {
+  try {
+    sessionStorage.setItem(KEEP, JSON.stringify({
+      at: Date.now(), house: houseId, phase, mode: mode === 'walk' ? 'exterior' : mode, walked: mode === 'walk',
+      eye: camera.position.toArray(), target: controls.target.toArray(),
+    }));
+  } catch { /* no storage */ }
 }
+if (import.meta.hot) import.meta.hot.on('vite:beforeFullReload', keepView);
+// walls moved on the plans page (another tab): rebuild with the new layout, same view
+addEventListener('storage', (e) => {
+  if (e.key !== editsKey(houseId)) return;
+  keepView();
+  const qs = location.search.replace(/[?&](view|preset|phase)=[^&]*/g, '');   // deep links would override the kept view
+  if (qs === location.search) location.reload(); else location.search = qs || '?';
+});
 if (kept) {
   setMode(kept.mode, { fly: false });
   if (!kept.walked) {

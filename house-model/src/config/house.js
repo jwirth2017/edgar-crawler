@@ -14,6 +14,8 @@
 //   node      HOUSE=arrowhead npm run estimate   (or --house arrowhead)
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { applyEdits, loadEdits } from '../model/edits.js';
+
 const HOUSES = {
   farmhouse: { name: 'Modern White Farmhouse', load: () => import('./farmhouse.js') },
   arrowhead: { name: 'Arrowhead-Inspired · 6,700', load: () => import('./arrowhead.js') },
@@ -41,8 +43,30 @@ export const houses = Object.entries(HOUSES).map(([id, h]) => ({ id, name: h.nam
 
 const H = await HOUSES[houseId].load();
 
+// The house exactly as its config file has it (before your layout edits), for
+// the estimate's "what your edits changed" note. Plain data only.
+const dataOf = (m) => ({
+  floors: m.floors, exterior: m.exterior, site: m.site, phases: m.phases, build: m.build,
+  stair: m.stair, grandStair: m.grandStair, finishLevels: m.finishLevels,
+});
+export const pristine = (() => { try { return structuredClone(dataOf(H)); } catch { return null; } })();
+
+// Walls you dragged on the plans page (kept in this browser), replayed on top of the config.
+export const layoutEdits = applyEdits(H, loadEdits(houseId));
+
 export const {
   meta, build, stair, grandStair, floors, exterior, site, phases, sun, views, finishLevels, doors,
   garageFrame, garageLink,
 } = H;
 export default H.default;
+
+/** Another house's config (with its own layout edits), e.g. for the Compare view. */
+const loaded = new Map([[houseId, H]]);
+export async function loadHouse(id) {
+  if (!loaded.has(id)) {
+    const m = await HOUSES[id].load();
+    applyEdits(m, loadEdits(id));
+    loaded.set(id, m);
+  }
+  return loaded.get(id);
+}

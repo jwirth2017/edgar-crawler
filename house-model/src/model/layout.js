@@ -9,9 +9,11 @@ export function roomAt(rooms, x, y) {
 
 /** Rooms plus auto-generated hallway cells filling the rest of the footprint. */
 export function allRooms(floor) {
-  if (floor._all) return floor._all;
   const rooms = floor.rooms;
   const fp = floor.footprint || [];
+  // cached, but rebuilt whenever a room or the outline moves (walls dragged on the plans page)
+  const key = [...rooms, ...fp].map((r) => `${r.x},${r.y},${r.w},${r.d}`).join(';');
+  if (floor._all && floor._allKey === key) return floor._all;
   const uniq = (a) => [...new Set(a)].sort((p, q) => p - q);
   const xs = uniq([...rooms, ...fp].flatMap((r) => [r.x, r.x + r.w]));
   const ys = uniq([...rooms, ...fp].flatMap((r) => [r.y, r.y + r.d]));
@@ -25,7 +27,8 @@ export function allRooms(floor) {
       }
     }
   }
-  floor._all = [...rooms, ...cells];
+  Object.defineProperty(floor, '_all', { value: [...rooms, ...cells], writable: true, configurable: true });
+  Object.defineProperty(floor, '_allKey', { value: key, writable: true, configurable: true });
   return floor._all;
 }
 
