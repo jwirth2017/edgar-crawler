@@ -1,6 +1,7 @@
 import * as house from './config/house.js';
 import { floors, meta, build, stair, finishLevels, houseId, pristine, layoutEdits } from './config/house.js';
-import { wallTargets, moveRange, setOffset, loadEdits, saveEdits, describeEdit } from './model/edits.js';
+import { wallTargets, moveRange, setOffset, loadEdits, saveEdits, describeEdit, openingTargets, setOpeningOffset, KIND_NAME } from './model/edits.js';
+import { allRooms, roomAt } from './model/layout.js';
 import { mountEstimate } from './app/estimatePanel.js';
 import { deriveWalls, floorAreas, overlaps, narrowHalls, unreachable, fmtFeet } from './model/layout.js';
 import { floorPlanSVG, sitePlanSVG } from './plan/plan2d.js';
@@ -79,6 +80,7 @@ const editBar = document.getElementById('editBar');
 const tip = document.getElementById('dragTip');
 let editing = false;
 let edits = loadEdits(houseId);
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 const ft = (v) => fmtFeet(Math.round(v * 12) / 12);
 
@@ -113,7 +115,29 @@ function drawEditLayer() {
     l.appendChild(t);
     g.appendChild(l);
   });
+  // windows and doors on top: grab one to slide it along its wall
+  deriveWalls(floors[current]).walls.forEach((w) => {
+    for (const o of w.openings) {
+      if (o.kind === 'railing') continue;
+      const r = document.createElementNS(NS, 'rect');
+      const [x, y, rw, rh] = w.axis === 'x' ? [w.at - 0.55, o.from, 1.1, o.to - o.from] : [o.from, w.at - 0.55, o.to - o.from, 1.1];
+      Object.entries({ x, y, width: rw, height: rh, rx: 0.2 }).forEach(([k, v]) => r.setAttribute(k, v));
+      r.setAttribute('class', `open-hit ${w.axis === 'x' ? 'ns' : 'ew'}`);
+      r.dataset.on = o.on; r.dataset.at = o.at; r.dataset.from = o.from; r.dataset.to = o.to;
+      const t = document.createElementNS(NS, 'title');
+      t.textContent = `${KIND_NAME[o.kind] || 'Opening'} · ${ft(o.to - o.from)} wide · drag to slide it along the wall`;
+      r.appendChild(t);
+      g.appendChild(r);
+    }
+  });
   svg.appendChild(g);
+}
+
+/** Where an opening is: the room(s) it serves, for the tip and the edit list. */
+function openingRooms(o) {
+  const rooms = allRooms(floors[current]);
+  const pt = (off) => (o.on === 'x' ? [o.at + off, (o.from + o.to) / 2] : [(o.from + o.to) / 2, o.at + off]);
+  return [...new Set([roomAt(rooms, ...pt(-0.3)), roomAt(rooms, ...pt(0.3))].filter((r) => r && !r.hall).map((r) => r.name))].join(' / ');
 }
 
 let drag = null;
@@ -123,6 +147,21 @@ const toPlan = (e) => {
   return { x: p.x, y: p.y };
 };
 stage.addEventListener('pointerdown', (e) => {
+  const oh = e.target.closest && e.target.closest('.open-hit');
+  if (editing && oh) {
+    const d = oh.dataset;
+    const key = { type: 'opening', level: current, on: d.on, at: +d.at, from: +d.from, to: +d.to };
+    const T = openingTargets(house, key);
+    if (!T) return;
+    e.preventDefault();
+    stage.setPointerCapture(e.pointerId);
+    const p = toPlan(e);
+    drag = { kind: 'opening', key: { ...key, kind: T.o.kind }, T, range: T.range, start: d.on === 'y' ? p.x : p.y, by: 0,
+      names: openingRooms(T.o), before: estimatePanel.result.total, raf: 0, wall: { axis: d.on === 'y' ? 'y' : 'x' } };
+    document.body.classList.add('dragging');
+    update(e);
+    return;
+  }
   const hit = e.target.closest && e.target.closest('.wall-hit');
   if (!editing || !hit) return;
   const w = deriveWalls(floors[current]).walls[Number(hit.dataset.i)];
@@ -140,11 +179,13 @@ stage.addEventListener('pointerdown', (e) => {
 function update(e) {
   const p = toPlan(e);
   const [lo, hi] = drag.range;
-  const raw = (drag.wall.axis === 'x' ? p.x : p.y) - drag.start;
+  const along = drag.kind === 'opening' ? (drag.key.on === 'y' ? p.x : p.y) : (drag.wall.axis === 'x' ? p.x : p.y);
+  const raw = along - drag.start;
+  // snap the move, then clamp to the room it has (a clamp can land between snap steps: that's fine)
   const by = Math.min(hi, Math.max(lo, Math.round(raw / SNAP) * SNAP));
   if (by !== drag.by) {
     drag.by = by;
-    setOffset(drag.T, by);
+    if (drag.kind === 'opening') setOpeningOffset(drag.T, by); else setOffset(drag.T, by);
     cancelAnimationFrame(drag.raf);
     drag.raf = requestAnimationFrame(() => { if (drag) redraw(); });
   }
@@ -154,6 +195,15 @@ function update(e) {
   drawTip();
 }
 function drawTip() {
+  if (drag.kind === 'opening') {
+    const { T, by, key } = drag;
+    const o = T.o;
+    const [a, b] = key.on === 'y' ? ['left', 'right'] : ['rear', 'front'];
+    const room = (dist) => `${ft(Math.max(0, dist))}`;
+    tip.innerHTML = `<div>${KIND_NAME[o.kind] || 'Opening'} · ${ft(o.to - o.from)} wide${drag.names ? ` · ${esc(drag.names)}` : ''}</div>
+      <div class="sz">moved ${by >= 0 ? '+' : '−'}${ft(Math.abs(by))} · room to slide: ${room(by - T.range[0])} ${a}, ${room(T.range[1] - by)} ${b}</div>`;
+    return;
+  }
   const { T, by, names, wall } = drag;
   const L = T.A.len;
   const rooms = T.start.rects.filter((r) => floors[wall.level].rooms.includes(r.obj) && !r.obj.void && !r.obj.hall).slice(0, 3);
@@ -168,6 +218,17 @@ function redraw() {
   stage.innerHTML = floorPlanSVG(current);
   drawEditLayer();
   const svg = stage.querySelector('svg');
+  if (drag.kind === 'opening') {
+    const o = drag.T.o;
+    const r = document.createElementNS(NS, 'rect');
+    const [x, y, rw, rh] = o.on === 'x' ? [o.at - 0.6, o.from, 1.2, o.to - o.from] : [o.from, o.at - 0.6, o.to - o.from, 1.2];
+    Object.entries({ x, y, width: rw, height: rh, rx: 0.2 }).forEach(([k, v]) => r.setAttribute(k, v));
+    r.setAttribute('class', 'open-drag');
+    svg.appendChild(r);
+    estimatePanel.layoutChanged();
+    drawTip();
+    return;
+  }
   // highlight the wall being dragged at its new position
   const w = drag.wall;
   const at = w.at + drag.by;
@@ -185,12 +246,15 @@ function endDrag(e, cancel) {
   if (!drag) return;
   cancelAnimationFrame(drag.raf);
   const d = drag;
-  if (cancel) setOffset(d.T, 0);
+  if (cancel) { if (d.kind === 'opening') setOpeningOffset(d.T, 0); else setOffset(d.T, 0); }
   drag = null;
   tip.hidden = true;
   document.body.classList.remove('dragging');
   try { stage.releasePointerCapture(e.pointerId); } catch { /* already released */ }
-  if (!cancel && d.by) {
+  if (!cancel && d.by && d.kind === 'opening') {
+    edits.push({ ...d.key, by: d.by, names: d.names });
+    saveEdits(houseId, edits);
+  } else if (!cancel && d.by) {
     edits.push({ ...d.wall, by: d.by, names: d.names.slice(0, 3).join(' / ') });
     saveEdits(houseId, edits);
   }
@@ -216,8 +280,10 @@ function changedNumbers() {
     if (!P || !f.rooms) continue;
     f.rooms.forEach((r, i) => cmp(`${k} · room '${r.id}'`, P.rooms[i], r));
     (f.footprint || []).forEach((r, i) => cmp(`${k} · footprint[${i}]`, P.footprint[i], r));
-    (f.openings || []).forEach((o, i) => cmp(`${k} · opening ${o.kind} (${o.on} = ${P.openings[i].at}, ${P.openings[i].from}–${P.openings[i].to})`, P.openings[i], o, ['at']));
+    (f.openings || []).forEach((o, i) => cmp(`${k} · opening ${o.kind} (${o.on} = ${P.openings[i].at}, ${P.openings[i].from}–${P.openings[i].to})`, P.openings[i], o, ['at', 'from', 'to']));
+    (f.furniture || []).forEach((o, i) => cmp(`${k} · furniture[${i}] ${o.label || o.type}`, P.furniture[i], o, ['x', 'y']));
   }
+  (house.site.furniture || []).forEach((o, i) => cmp(`site · furniture[${i}] ${o.label || o.type}`, pristine.site.furniture[i], o, ['x', 'y']));
   (house.exterior.roofs || []).forEach((r, i) => cmp(`roof '${r.id}'`, pristine.exterior.roofs[i], r, [...keys, 'wallY']));
   for (const k of ['porch', 'deck', 'turret']) if (house.exterior[k]) cmp(k, pristine.exterior[k], house.exterior[k], [...keys, 'cy']);
   if (house.stair && pristine.stair) cmp('stair', pristine.stair, house.stair);
@@ -232,15 +298,15 @@ function drawEditBar() {
   editBar.innerHTML = `
     <div class="eb-head">
       <b>${edits.length ? `${edits.length} layout edit${edits.length > 1 ? 's' : ''}` : 'Drag any wall'}</b>
-      <span class="eb-help">${editing ? 'Drag a wall to move it (snaps to 6"). Inside walls resize the rooms on both sides; outside walls move that face of the house on every floor. Esc cancels a drag.' : 'Kept in this browser; the 3D model shows them too.'}</span>
+      <span class="eb-help">${editing ? 'Drag a wall to move it (snaps to 6"): inside walls resize the rooms on both sides, outside walls move that face of the house on every floor, and furniture against a wall moves with it. Drag a window or door to slide it along its wall. Esc cancels a drag.' : 'Kept in this browser; the 3D model shows them too.'}</span>
       <span class="eb-btns">
         ${edits.length ? '<button data-act="undo">Undo last</button><button data-act="copy" title="The changed numbers, to type into the config file">Copy changed numbers</button><button data-act="reset">Reset layout</button>' : ''}
       </span>
     </div>
     ${skipped ? `<div class="warn">⚠ ${skipped} saved edit${skipped > 1 ? 's' : ''} no longer fit the config file and were skipped.</div>` : ''}
-    ${edits.length ? `<ol>${edits.map((e) => `<li>${describeEdit(e, e.names)}</li>`).join('')}</ol>` : ''}
+    ${edits.length ? `<ol>${edits.map((e) => `<li>${esc(describeEdit(e, e.names))}</li>`).join('')}</ol>` : ''}
     ${nums.length ? `<details><summary>Changed numbers (${nums.length})</summary><pre>${nums.join('\n')}</pre></details>` : ''}
-    <div class="eb-note">Furniture stays where it is · the config file (<code>src/config/${houseId}.js</code>) is not changed.</div>`;
+    <div class="eb-note">Furniture within 18" of a moved wall moves with it; the rest stays put · the config file (<code>src/config/${houseId}.js</code>) is not changed.</div>`;
 }
 editBar.addEventListener('click', (e) => {
   const b = e.target.closest('button');

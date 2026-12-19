@@ -103,6 +103,10 @@ On the plans page, press **Edit layout** and drag any wall (moves snap to 6"):
 - **Inside wall:** resizes the rooms on both sides.
 - **Outside wall:** moves that face of the house on every floor. The roof, the windows in that
   wall, and the porch / deck / turret / gables on that face go with it.
+- **Window or door:** slides along its wall. It stops at corners, at walls that meet this one,
+  and 3" short of the next opening. A door into the garage moves on both sides.
+- **Furniture** standing against a wall you move (within 18") moves with it, along with anything
+  sitting on it (a rack on its platform). Pieces out in the room stay put.
 - **The line where two blocks meet** (two-story block / one-story wing) is moved like an
   outside wall, so the floors stay stacked and the roofs follow.
 
@@ -111,7 +115,7 @@ plan updates live. Edits are kept in this browser, per house, and the 3D view sh
 (an open 3D tab reloads in place). The estimate shows what your edits changed compared with
 the config file. **Undo last**, **Reset layout**, and **Copy changed numbers** (every changed
 x / y / w / d, to type into `src/config/farmhouse.js` or `arrowhead.js` to keep them for good)
-are in the bar above the plan. Furniture stays where it is. The config files are never
+are in the bar above the plan, and Copy also lists moved windows, doors and furniture. The config files are never
 changed by the editor.
 
 ## Compare the houses

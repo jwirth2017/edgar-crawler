@@ -13,12 +13,21 @@
 // estimate all show the edited house. The config files themselves are never
 // changed; the plans page lists every edit so you can copy it into them.
 //
+// A second kind of edit slides a window or door along its wall:
+//   { type: 'opening', level, on, at, from, to, by }   (from / to = where it was)
+//
+// Furniture follows: when a wall moves, pieces standing against it (within 18")
+// move with it, so a bed, fireplace or counter on that wall stays on it. Pieces
+// out in the room stay where they are.
+//
 // Pure apart from the small storage helpers at the bottom; does not import the
 // config (src/config/house.js imports this file).
+import { deriveWalls } from './layout.js';
 
 const EPS = 1e-6;
 export const MIN_ROOM = 3;            // feet: no room narrower than this
 const MIN_RECT = 2;                   // feet: anything else (footprints, roofs)
+const AGAINST = 1.5;                  // feet: furniture this close to a moving wall moves with it
 
 const AX = {
   x: { pos: 'x', len: 'w', lo: 'y', sz: 'd' },
@@ -94,6 +103,49 @@ export function wallTargets(cfg, wall) {
     for (const c of ex.chimneys || []) if (Math.abs(c.y - at) < 0.5) shift(c, 'y');
   }
 
+  // furniture against the moving wall (within AGAINST feet) follows it
+  for (const k of levels) {
+    for (const f of floors[k].furniture || []) {
+      const c = f[A.pos] + f[A.len] / 2;
+      const cl = f[A.lo] + f[A.sz] / 2;
+      for (const r of floors[k].rooms) {
+        const info = rects.get(r);
+        if (!info || r.void) continue;
+        const lo = r[A.pos];
+        const hi = r[A.pos] + r[A.len];
+        if (!(c > lo && c < hi && cl > r[A.lo] && cl < r[A.lo] + r[A.sz])) continue;
+        const gap = info.edge === 'hi' ? hi - (f[A.pos] + f[A.len]) : f[A.pos] - lo;
+        if (gap <= AGAINST) shift(f, A.pos);
+        break;
+      }
+    }
+    // and whatever sits on a piece that moves (a rack on its platform, a table on its rug)
+    const moving = shifts.filter((q) => floors[k].furniture?.includes(q.obj)).map((q) => q.obj);
+    for (const f of floors[k].furniture || []) {
+      if (moving.includes(f)) continue;
+      const cx = f.x + f.w / 2;
+      const cy = f.y + f.d / 2;
+      if (moving.some((m) => cx > m.x && cx < m.x + m.w && cy > m.y && cy < m.y + m.d)) shift(f, A.pos);
+    }
+  }
+  if (ext && axis === 'y') {
+    // the turret's table and the deck's furniture move with the turret / deck
+    const t = ex.turret;
+    if (t && near(t.cy, at)) {
+      for (const k of levels) for (const f of floors[k].furniture || []) {
+        if (Math.hypot(f.x + f.w / 2 - t.cx, f.y + f.d / 2 - t.cy) < t.r && f.y + f.d / 2 < t.cy) shift(f, 'y');
+      }
+    }
+    const d = ex.deck;
+    if (d && shifts.some((q) => q.obj === d)) {
+      for (const f of (cfg.site && cfg.site.furniture) || []) {
+        const fx = f.x + f.w / 2;
+        const fy = f.y + f.d / 2;
+        if (fx > d.x && fx < d.x + d.w && fy > d.y && fy < d.y + d.d) shift(f, 'y');
+      }
+    }
+  }
+
   const start = {
     rects: [...rects].map(([obj, info]) => ({ obj, ...info, pos: obj[A.pos], len: obj[A.len] })),
     openings: openings.map((o) => ({ obj: o, at: o.at })),
@@ -124,10 +176,62 @@ export function setOffset(T, by) {
   for (const s of start.shifts) s.keys.forEach((k, i) => { s.obj[k] = s.vals[i] + by; });
 }
 
+// ── windows and doors: slide along the wall ──
+const GAP_END = 0.5;      // feet kept clear of a corner / a wall meeting this one
+const GAP_OPEN = 0.25;    // feet kept between two openings
+
+/**
+ * The opening (and its twin seen from the garage side), and how far it can
+ * slide before it runs into a corner, a wall meeting this one, or another opening.
+ */
+export function openingTargets(cfg, e) {
+  const floor = cfg.floors[e.level];
+  const same = (o) => o.on === e.on && near(o.at, e.at) && near(o.from, e.from) && near(o.to, e.to);
+  const o = (floor && floor.openings || []).find(same);
+  if (!o) return null;
+  const { walls } = deriveWalls(floor);
+  const wall = walls.find((w) => w.axis === o.on && near(w.at, o.at) && o.from >= w.from - EPS && o.to <= w.to + EPS);
+  if (!wall) return null;
+  // barriers: the wall's ends, walls that meet it, the openings beside it
+  const stops = [wall.from + GAP_END, wall.to - GAP_END];
+  for (const w of walls) {
+    if (w.axis === wall.axis || w.at <= wall.from + EPS || w.at >= wall.to - EPS) continue;
+    if (near(w.from, wall.at) || near(w.to, wall.at) || (w.from < wall.at && w.to > wall.at)) stops.push(w.at - GAP_END, w.at + GAP_END);
+  }
+  let lo = -Infinity;
+  let hi = Infinity;
+  for (const p of stops) {
+    if (p <= o.from + EPS) lo = Math.max(lo, p - o.from);
+    if (p >= o.to - EPS) hi = Math.min(hi, p - o.to);
+  }
+  for (const q of wall.openings) {
+    if (q === o) continue;
+    if (q.to <= o.from + EPS) lo = Math.max(lo, q.to + GAP_OPEN - o.from);
+    if (q.from >= o.to - EPS) hi = Math.min(hi, q.from - GAP_OPEN - o.to);
+  }
+  const twins = ((cfg.exterior && cfg.exterior.garage && cfg.exterior.garage.openings) || [])
+    .filter((q) => e.level === 'main' && wall.kind === 'exterior' && same(q));
+  return {
+    o, wall, range: [Math.min(0, lo), Math.max(0, hi)],
+    start: [o, ...twins].map((x) => ({ obj: x, from: x.from, to: x.to })),
+  };
+}
+
+export function setOpeningOffset(T, by) {
+  for (const s of T.start) { s.obj.from = s.from + by; s.obj.to = s.to + by; }
+}
+
 /** Replay saved edits onto a freshly loaded config. Returns { applied, skipped }. */
 export function applyEdits(cfg, list) {
   const out = { applied: [], skipped: [] };
   for (const e of list || []) {
+    if (e.type === 'opening') {
+      const T = openingTargets(cfg, e);
+      if (!T || e.by < T.range[0] - EPS || e.by > T.range[1] + EPS) { out.skipped.push(e); continue; }
+      setOpeningOffset(T, e.by);
+      out.applied.push(e);
+      continue;
+    }
     const T = wallTargets(cfg, e);
     const [lo, hi] = moveRange(T);
     if (!T.count || e.by < lo - EPS || e.by > hi + EPS) { out.skipped.push(e); continue; }
@@ -138,10 +242,19 @@ export function applyEdits(cfg, list) {
 }
 
 /** "Family Room / Dining wall moved 2' toward the front" — for the edit list. */
+export const KIND_NAME = {
+  window: 'Window', entry: 'Front door', glassdoor: 'Glass door', door: 'Door', garage: 'Garage door',
+  opening: 'Cased opening', passthrough: 'Pass-through', railing: 'Railing',
+};
 export function describeEdit(e, names) {
-  const dir = e.axis === 'x' ? (e.by > 0 ? 'right' : 'left') : (e.by > 0 ? 'toward the front' : 'toward the rear');
   const ft = Math.abs(e.by);
   const amt = ft % 1 ? `${Math.floor(ft) ? `${Math.floor(ft)}'-` : ''}${Math.round((ft % 1) * 12)}"` : `${ft}'`;
+  if (e.type === 'opening') {
+    // a wall on the line y = at runs left–right; on x = at it runs rear–front
+    const way = e.on === 'y' ? (e.by > 0 ? 'right' : 'left') : (e.by > 0 ? 'toward the front' : 'toward the rear');
+    return `${KIND_NAME[e.kind] || 'Opening'}${names ? ` (${names})` : ''} on the ${e.level} floor moved ${amt} ${way}`;
+  }
+  const dir = e.axis === 'x' ? (e.by > 0 ? 'right' : 'left') : (e.by > 0 ? 'toward the front' : 'toward the rear');
   const what = e.ext ? 'Outside wall' : 'Wall';
   const line = `${e.axis} = ${+(e.at).toFixed(2)}`;
   return `${what}${names ? ` (${names})` : ''} on the ${e.level} floor at ${line} moved ${amt} ${dir}`;

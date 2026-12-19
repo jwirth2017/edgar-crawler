@@ -40,6 +40,10 @@
       .wall-hit.ns { cursor: ns-resize; }
       .wall-hit:hover { stroke: rgba(196, 104, 42, 0.45); }
       .wall-hit.exterior:hover { stroke: rgba(196, 104, 42, 0.7); }
+      .open-hit { fill: transparent; stroke: none; cursor: ew-resize; }
+      .open-hit.ns { cursor: ns-resize; }
+      .open-hit:hover { fill: rgba(42, 120, 196, 0.35); }
+      .open-drag { fill: rgba(42, 120, 196, 0.55); pointer-events: none; }
       .wall-drag { stroke: #c4682a; stroke-width: 0.7; stroke-linecap: round; pointer-events: none; }
       body.dragging, body.dragging * { user-select: none; }
       #stage { touch-action: none; }
