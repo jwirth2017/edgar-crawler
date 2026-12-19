@@ -313,7 +313,13 @@ editBar.addEventListener('click', (e) => {
   if (!b) return;
   const reload = () => { location.search = `?house=${houseId}&view=${current}`; };
   if (b.dataset.act === 'undo') { edits.pop(); saveEdits(houseId, edits); reload(); }
-  if (b.dataset.act === 'reset' && confirm(`Undo all ${edits.length} layout edits and go back to ${houseId}.js?`)) { saveEdits(houseId, []); reload(); }
+  if (b.dataset.act === 'reset') {
+    // click twice (pop-up confirms don't work everywhere, e.g. inside a shared artifact)
+    if (b.dataset.armed) { saveEdits(houseId, []); reload(); return; }
+    b.dataset.armed = '1';
+    b.textContent = `Click again to undo all ${edits.length}`;
+    setTimeout(() => { delete b.dataset.armed; b.textContent = 'Reset layout'; }, 4000);
+  }
   if (b.dataset.act === 'copy') {
     const text = changedNumbers().join('\n');
     navigator.clipboard?.writeText(text).then(() => { b.textContent = 'Copied ✓'; }, () => prompt('Copy these:', text));

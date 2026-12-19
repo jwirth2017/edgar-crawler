@@ -222,7 +222,12 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.act === 'reset') {
-      if (!confirm(`Put all ${Object.keys(state.prices).length} edited prices back to the values in costs.json?`)) return;
+      if (!b.dataset.armed) {                          // click twice: pop-up confirms don't work everywhere
+        b.dataset.armed = '1';
+        b.textContent = `Click again to reset ${Object.keys(state.prices).length}`;
+        setTimeout(() => { delete b.dataset.armed; b.textContent = 'Reset all to file'; }, 4000);
+        return;
+      }
       state.prices = {};
       savePrices(state.prices);
       refresh(false);
