@@ -1,6 +1,6 @@
 // Top-down SVG plan, drawn straight from the config. Front of the house is at
 // the bottom of the page; the rear (west, pool side) is at the top.
-import { floors, exterior, site, build, stair, phases, garageFrame, garageLink } from '../config/house.js';
+import { floors, exterior, site, build, stair, grandStair, phases, garageFrame, garageLink } from '../config/house.js';
 import { deriveWalls, solidSpans, allRooms, roomAt, fmtFeet } from '../model/layout.js';
 import { retainingWalls } from '../model/terrain.js';
 import { deckStair } from '../model/deckStair.js';
@@ -122,18 +122,51 @@ function drawStair(r, levelKey) {
     }
     return t;
   };
-  const up = levelKey !== 'upper' ? (levelKey === 'main' ? stair.risers.mainToUpper : stair.risers.basementToMain) : stair.risers.mainToUpper;
+  const up = stair.basementOnly ? stair.risers.basementToMain
+    : levelKey !== 'upper' ? (levelKey === 'main' ? stair.risers.mainToUpper : stair.risers.basementToMain) : stair.risers.mainToUpper;
   const [f1, f2] = flights(up);
   s += drawFlight(f1, r.y) + drawFlight(f2, r.y + half);
   const a = `text-anchor="middle" dominant-baseline="central" fill="${INK}" class="halo"`;
   const ax = r.x + r.w - 1.2;
-  if (levelKey === 'upper') {
+  if (stair.basementOnly) {
+    s += text(ax, r.y + half * (levelKey === 'main' ? 0.5 : 0.5), levelKey === 'main' ? 'DN' : 'UP', 0.8, a);
+  } else if (levelKey === 'upper') {
     s += text(ax, r.y + half * 1.5, 'DN', 0.8, a);
   } else {
     s += text(ax, r.y + half / 2, 'UP', 0.8, a);
     if (levelKey === 'main') s += text(ax, r.y + half * 1.5, 'DN', 0.8, a);
   }
   s += text(r.x + land / 2, r.y + half, 'landing', 0.6, `${a} fill="#77746b" transform="rotate(-90 ${n(r.x + land / 2)} ${n(r.y + half)})"`);
+  return s;
+}
+
+// Grand curved stair: a half-turn sweep of wedge treads between two arcs.
+function drawGrandStair(levelKey) {
+  const g = grandStair;
+  const treads = stair.risers.mainToUpper - 1;
+  const a0 = (g.a0 * Math.PI) / 180;
+  const a1 = (g.a1 * Math.PI) / 180;
+  const P = (a, r) => [g.cx + r * Math.cos(a), g.cy + r * Math.sin(a)];
+  const arcPath = (r) => {
+    const [x0, y0] = P(a0, r);
+    const [x1, y1] = P(a1, r);
+    return `M${n(x0)},${n(y0)} A${n(r)},${n(r)} 0 0 0 ${n(x1)},${n(y1)}`;
+  };
+  const [ox0, oy0] = P(a0, g.rOut), [ox1, oy1] = P(a1, g.rOut), [ix1, iy1] = P(a1, g.rIn), [ix0, iy0] = P(a0, g.rIn);
+  let s = `<path d="${arcPath(g.rOut)} L${n(ix1)},${n(iy1)} A${n(g.rIn)},${n(g.rIn)} 0 0 1 ${n(ix0)},${n(iy0)} Z" fill="${levelKey === 'main' ? '#efece4' : 'url(#hatch)'}" stroke="${INK}" stroke-width="0.12"/>`;
+  void ox0; void oy0; void ox1; void oy1;
+  for (let k = 0; k <= treads; k++) {
+    const a = a0 - ((a0 - a1) * k) / treads;
+    const [x0, y0] = P(a, g.rIn);
+    const [x1, y1] = P(a, g.rOut);
+    s += line(x0, y0, x1, y1, `stroke="${FURN}" stroke-width="0.07"`);
+  }
+  // walk line arrow
+  const rm = (g.rIn + g.rOut) / 2;
+  s += `<path d="${arcPath(rm)}" fill="none" stroke="${INK}" stroke-width="0.12" stroke-dasharray="0.5 0.35"/>`;
+  const at = `text-anchor="middle" dominant-baseline="central" fill="${INK}" class="halo"`;
+  const [lx, ly] = levelKey === 'main' ? P(a0 - 0.15, rm) : P(a1 + 0.15, rm);
+  s += text(lx, ly, levelKey === 'main' ? 'UP' : 'DN', 0.8, at);
   return s;
 }
 
@@ -411,10 +444,11 @@ export function floorPlanSVG(key) {
     s += rect(porch.x, porch.y, porch.w, porch.d, `fill="#efe9dc" stroke="${INK}" stroke-width="0.12"`);
     s += rect(porch.steps.x, porch.y + porch.d, porch.steps.w, 2.5, `fill="#e7e2d6" stroke="${INK}" stroke-width="0.1"`);
     const posts = Math.round(porch.w / porch.postSpacing);
-    for (let i = 0; i <= posts; i++) {
+    for (let i = 0; i <= (porch.noPosts ? -1 : posts); i++) {
       s += rect((porch.w - porch.postSize) * (i / posts), porch.y + porch.d - porch.postSize, porch.postSize, porch.postSize, `fill="#a8733f"`);
     }
-    s += note(11, 44, `Front porch · ${fmtFeet(porch.w)} × ${fmtFeet(porch.d)}`);
+    s += porch.noPosts ? note(porch.x + porch.w / 2, porch.y + porch.d / 2, `Stone portico · ${fmtFeet(porch.w)} × ${fmtFeet(porch.d)}`)
+      : note(11, 44, `Front porch · ${fmtFeet(porch.w)} × ${fmtFeet(porch.d)}`);
     // deck
     s += rect(deck.x, deck.y, deck.w, deck.d, `fill="#e9dcc6" stroke="${INK}" stroke-width="0.12"`);
     s += piers(deck);
@@ -490,6 +524,15 @@ export function floorPlanSVG(key) {
     else if (r.stair) s += drawStair(r, key);
     else s += rect(r.x, r.y, r.w, r.d, `fill="${FILL[r.use] || '#f4f2ec'}" stroke="${FILL[r.use] || '#f4f2ec'}" stroke-width="0.05"${r.finished === false && r.use !== 'garage' ? ' fill-opacity="0.55"' : ''}`);
   }
+  if (grandStair && (key === 'main' || key === 'upper')) s += drawGrandStair(key);
+  const tu = exterior.turret;
+  if (tu && tu.interior && (key === 'main' || key === 'upper')) {
+    const pts = [];
+    for (let i = 0; i <= 8; i++) { const an = Math.PI + (Math.PI * i) / 8; pts.push([tu.cx + tu.r * Math.cos(an), tu.cy + tu.r * Math.sin(an)]); }
+    const d = 'M' + pts.map(([x, y]) => `${n(x)},${n(y)}`).join(' L') + ' Z';
+    s += `<path d="${d}" fill="${key === 'main' ? (FILL.living || '#f4f2ec') : 'url(#hatch)'}" stroke="#7aa7c7" stroke-width="0.35"/>`;
+    s += text(tu.cx, tu.cy - tu.r * 0.55, key === 'main' ? 'Turret' : 'open to turret', 0.75, `text-anchor="middle" dominant-baseline="central" fill="${INK}" class="halo"`);
+  }
   s += drawFurniture(floor.furniture, rooms);
   for (const w of walls.filter((w) => w.kind === 'interior')) s += drawWall(w);
   for (const w of walls.filter((w) => w.kind === 'exterior')) s += drawWall(w);
@@ -530,6 +573,12 @@ export function sitePlanSVG() {
   s += lab(60, site.road.y, 'Road', 2.6);
   const [[dx, dy0], [, dy1]] = site.driveway.path;
   s += rect(dx - site.driveway.width / 2, dy1, site.driveway.width, dy0 - dy1, `fill="#cfccc4"`);
+  if (site.circleDrive) {
+    const cd = site.circleDrive;
+    for (const l of cd.links || []) s += `<path d="M${l.map(([x, y]) => `${n(x)},${n(y)}`).join(' L')} Z" fill="#cfccc4"/>`;
+    s += `<ellipse cx="${n(cd.cx)}" cy="${n(cd.cy)}" rx="${n(cd.rx)}" ry="${n(cd.ry)}" fill="#cfccc4"/>`;
+    s += `<ellipse cx="${n(cd.cx)}" cy="${n(cd.cy)}" rx="${n(cd.rx - cd.width)}" ry="${n(cd.ry - cd.width)}" fill="#cfe0bd" stroke="#8aa66e" stroke-width="0.3"/>`;
+  }
   const courts = [].concat(site.courtyard);
   for (const cc of courts) s += area(cc, `fill="#cfccc4"`);
   { const b = exterior.breezeway; if (b) s += rect(b.x + (b.archX ?? (b.w - b.archWidth) / 2), b.y, b.archWidth, b.d, `fill="#cfccc4"`); }
@@ -622,7 +671,7 @@ export function sitePlanSVG() {
   if (exterior.garage.link) s += `<path d="M${garageLink().poly.map(([x, y]) => `${n(x)},${n(y)}`).join(' L')} Z" fill="#3b3b3b"/>`;
   const ridge = `stroke="#7a7a7a" stroke-width="0.25"`;
   const cg = exterior.roofs.find((r) => r.id === 'center');
-  s += line(MB.x, MB.y + MB.d / 2, MB.x + MB.w, MB.y + MB.d / 2, ridge) + line(cg.centerX, MB.y, cg.centerX, MB.y + MB.d, ridge) + (exterior.roofs.find((r) => r.id === 'wing')?.ridge === 'x' ? line(WG.x, WG.y + WG.d / 2, WG.x + WG.w, WG.y + WG.d / 2, ridge) : line(WCX, WG.y, WCX, WG.y + WG.d, ridge));
+  s += line(MB.x, MB.y + MB.d / 2, MB.x + MB.w, MB.y + MB.d / 2, ridge) + (cg ? line(cg.centerX, MB.y, cg.centerX, MB.y + MB.d, ridge) : '') + (exterior.roofs.find((r) => r.id === 'wing')?.ridge === 'x' ? line(WG.x, WG.y + WG.d / 2, WG.x + WG.w, WG.y + WG.d / 2, ridge) : line(WCX, WG.y, WCX, WG.y + WG.d, ridge));
   {
     const G = garageFrame();
     const f = exterior.garage.footprint[0];
@@ -636,7 +685,7 @@ export function sitePlanSVG() {
   s += w(14, 10, 'Main block') + w(14, 13, '(2-story)', 1.9);
   s += w(WCX, WCY - 1.5, 'Primary') + w(WCX, WCY + 1.5, 'wing', 2.2);
   { const f = exterior.garage.footprint[0]; const [gx, gy] = garageFrame().toWorld([f.x + f.w / 2, f.y + f.d / 2]); s += w(gx, gy, '3-car garage'); }
-  s += lab(MID, 52, `Front porch · grade ${fmtFeet(t.frontGrade)}`, 2.2);
+  s += lab(MID, 52, `${exterior.porch.noPosts ? 'Circular drive' : 'Front porch'} · grade ${fmtFeet(t.frontGrade)}`, 2.2);
   s += lab(site.driveway.path[0][0], 95, 'Driveway', 2.2);
   if (bw) s += lab(bw.x + bw.w / 2, bw.y + bw.d / 2, 'breezeway', 1.8);
   for (const x of [-92, 112]) {

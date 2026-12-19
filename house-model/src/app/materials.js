@@ -59,6 +59,58 @@ const tex = {
       y += ch;
     }
   }, 6, 6),
+  // greige stucco (French-country manor walls)
+  stucco: () => canvasTexture(256, 256, (g, w, h) => {
+    const r = rng(17);
+    g.fillStyle = '#b9b2a4';
+    g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 5000; i++) {
+      const t = r();
+      g.fillStyle = t > 0.5 ? 'rgba(255,250,240,0.10)' : 'rgba(70,60,45,0.08)';
+      g.fillRect(r() * w, r() * h, 1 + r() * 3, 1 + r() * 3);
+    }
+  }, 6, 6),
+  // light gray-tan cut limestone, random ashlar
+  ashlar: () => canvasTexture(512, 512, (g, w, h) => {
+    const r = rng(9);
+    g.fillStyle = '#8d8a82';
+    g.fillRect(0, 0, w, h);
+    let y = 0;
+    while (y < h) {
+      const ch = 28 + r() * 40;
+      let x = -r() * 80;
+      while (x < w) {
+        const cw = 60 + r() * 130;
+        const t = 168 + r() * 38;
+        g.fillStyle = `rgb(${t + 6},${t + 3},${t - 6})`;
+        g.fillRect(x + 3, y + 3, cw - 6, ch - 6);
+        g.fillStyle = 'rgba(0,0,0,0.06)';
+        g.fillRect(x + 3, y + ch - 9, cw - 6, 6);
+        x += cw;
+      }
+      y += ch;
+    }
+  }, 7, 7),
+  // gray slate-look shingles: courses along the eave, staggered joints
+  slate: () => canvasTexture(256, 256, (g, w, h) => {
+    const r = rng(23);
+    g.fillStyle = '#56595e';
+    g.fillRect(0, 0, w, h);
+    const rows = 8;
+    const rh = h / rows;
+    for (let i = 0; i < rows; i++) {
+      let x = (i % 2) * 18 - 18;
+      while (x < w) {
+        const cw = 26 + r() * 22;
+        const t = 108 + r() * 34;
+        g.fillStyle = `rgb(${t - 4},${t},${t + 6})`;
+        g.fillRect(x + 1.5, i * rh + 1, cw - 3, rh - 3);
+        g.fillStyle = 'rgba(0,0,0,0.22)';
+        g.fillRect(x + 1.5, i * rh + rh - 4, cw - 3, 3);
+        x += cw;
+      }
+    }
+  }, 3, 3),
   // black standing-seam metal: seams every 16"
   seam: () => canvasTexture(64, 16, (g, w, h) => {
     g.fillStyle = '#2a2c30';
@@ -302,12 +354,14 @@ const texture = (name) => (cache[name] ||= tex[name]());
 const std = (opts) => new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0, ...opts });
 
 export function makeMaterials() {
+  const manor = exterior.style === 'manor';   // French-country manor: all stone, slate roof, stone terrace
   const M = {
-    siding: std({ map: texture('siding'), roughness: 0.75 }),
+    siding: manor ? std({ map: texture('ashlar'), roughness: 0.95 }) : std({ map: texture('siding'), roughness: 0.75 }),
     trimWhite: std({ color: '#f6f4ef', roughness: 0.7 }),
     drywall: std({ color: '#f1eee7', roughness: 0.95 }),
-    stone: std({ map: texture('stone'), roughness: 0.95 }),
-    roof: std({ map: texture('seam'), roughness: 0.55, metalness: 0.25, color: '#9a9ca0' }),
+    stone: std({ map: texture(manor ? 'ashlar' : 'stone'), roughness: 0.95 }),
+    roof: manor ? std({ map: texture('slate'), roughness: 0.8, metalness: 0 })
+      : std({ map: texture('seam'), roughness: 0.55, metalness: 0.25, color: '#9a9ca0' }),
     black: std({ color: '#1b1c1e', roughness: 0.5, metalness: 0.3 }),
     cedar: std({ map: texture('cedar'), roughness: 0.7 }),
     glass: new THREE.MeshPhysicalMaterial({
@@ -318,7 +372,7 @@ export function makeMaterials() {
     tile: std({ map: texture('tile'), roughness: 0.4 }),
     carpet: std({ map: texture('carpet'), roughness: 1 }),
     concrete: std({ map: texture('concrete'), roughness: 0.95 }),
-    deck: std({ map: texture('deck'), roughness: 0.8 }),
+    deck: manor ? std({ map: texture('tile'), color: '#d8d2c6', roughness: 0.85 }) : std({ map: texture('deck'), roughness: 0.8 }),
     rubber: std({ color: '#2f3331', roughness: 1 }),
     garageDoor: std({ color: '#2b2d30', roughness: 0.5, metalness: 0.4 }),
     water: new THREE.MeshPhysicalMaterial({
@@ -423,7 +477,23 @@ export function siteTexture(site, extent, ppf = 4, phase = 1) {
   }
   { const bw = exterior.breezeway; if (bw) R(bw.x + (bw.archX ?? (bw.w - bw.archWidth) / 2), bw.y, bw.archWidth, bw.d, '#cfc8b8'); }
   // front walk from the porch steps to the driveway
-  R(-37, 49, 67, 4.5, '#cdc9bf');
+  if (!site.circleDrive) R(-37, 49, 67, 4.5, '#cdc9bf');
+  // circular drive: elliptical ring of concrete around a lawn island, plus extra paved links
+  const cd = site.circleDrive;
+  if (cd) {
+    const E = (rx, ry, fill) => { g.fillStyle = fill; g.beginPath(); g.ellipse((cd.cx - x0) * ppf, (cd.cy - y0) * ppf, rx * ppf, ry * ppf, 0, 0, Math.PI * 2); g.fill(); };
+    for (const l of cd.links || []) {
+      g.fillStyle = '#d6d0c4';
+      g.beginPath();
+      l.forEach(([px, py], i) => g[i ? 'lineTo' : 'moveTo']((px - x0) * ppf, (py - y0) * ppf));
+      g.closePath();
+      g.fill();
+    }
+    E(cd.rx, cd.ry, '#d6d0c4');
+    E(cd.rx - cd.width, cd.ry - cd.width, '#5f8a3c');
+    E(cd.rx - cd.width - 0.6, cd.ry - cd.width - 0.6, '#4f7a33');   // mulch-edged island
+    E(cd.rx - cd.width - 1.6, cd.ry - cd.width - 1.6, '#5f8a3c');
+  }
   // pool deck (travertine-look pavers) — Phase 2 only; Phase 1 leaves it lawn
   const pd = site.poolDeck;
   if (phase === 2) {

@@ -29,11 +29,12 @@
       #facts .ok { color: #3c7a3a; }
       #stage { padding: 0 12px 16px; }
       #stage svg { display: block; width: 100%; height: auto; max-height: calc(100vh - 120px); background: #fff; border: 1px solid #dcd7ca; border-radius: 6px; }
+          .house-switch { font: inherit; font-size: 13px; padding: 3px 6px; margin-left: 8px; border-radius: 6px; border: 1px solid #cfc8b8; background: #fff; vertical-align: middle; }
     </style>
   </head>
   <body>
     <header>
-      <h1>Modern White Farmhouse <small>plan review · <a href="./index.html" style="color:inherit">open 3D model →</a></small></h1>
+      <h1><span data-house-name>Modern White Farmhouse</span> <small>plan review · <a href="./index.html" id="modelLink" style="color:inherit">open 3D model →</a></small> <span id="houseSwitch"></span></h1>
       <nav id="tabs"></nav>
     </header>
     <div id="facts"></div>

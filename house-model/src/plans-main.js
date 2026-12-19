@@ -1,6 +1,10 @@
-import { floors, meta, build, stair, finishLevels } from './config/house.js';
+import { floors, meta, build, stair, finishLevels, houseId } from './config/house.js';
 import { deriveWalls, floorAreas, overlaps, narrowHalls, unreachable, fmtFeet } from './model/layout.js';
 import { floorPlanSVG, sitePlanSVG } from './plan/plan2d.js';
+import { mountHouseSwitch, showHouseName } from './houseSwitch.js';
+
+showHouseName('plans');
+mountHouseSwitch(document.getElementById('houseSwitch'), { keep: ['view'] });
 
 const VIEWS = [
   { key: 'main', label: 'Main floor' },
@@ -17,7 +21,7 @@ function show(key) {
   for (const b of tabs.children) b.setAttribute('aria-pressed', String(b.dataset.key === key));
   stage.innerHTML = key === 'site' ? sitePlanSVG() : floorPlanSVG(key);
   stage.dataset.view = key;
-  try { history.replaceState(null, '', `?view=${key}`); } catch { /* sandboxed frame */ }
+  try { history.replaceState(null, '', `?house=${houseId}&view=${key}`); } catch { /* sandboxed frame */ }
 
   if (key === 'site') {
     facts.innerHTML = '<span>Front of the house faces east (bottom of the page). The lot falls to the west so the basement walks out to the patio and pool.</span>';

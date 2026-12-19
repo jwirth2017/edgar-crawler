@@ -1,6 +1,7 @@
 // Prints the cost estimate: takeoff quantities × src/config/costs.json.
 //   npm run estimate                 Phase 1, by division with every line
 //   npm run estimate -- --phase 2    with the pool, hot tub, pool deck and pool house
+//   npm run estimate -- --house arrowhead  (or HOUSE=arrowhead) for the other house
 //   npm run estimate -- --rooms      totals by room instead
 //   npm run estimate -- --csv FILE   also write the CSV the sidebar's Export CSV button makes
 import { readFileSync, writeFileSync } from 'node:fs';

@@ -180,8 +180,9 @@ export function unreachable(floor) {
     const [p, q] = o.on === 'x' ? [[o.at - 0.3, m], [o.at + 0.3, m]] : [[m, o.at - 0.3], [m, o.at + 0.3]];
     link(id(roomAt(rooms, ...p)), id(roomAt(rooms, ...q)));
   }
-  const seen = new Set(['stair']);
-  const queue = ['stair'];
+  const seeds = ['stair', ...(floor.reachFrom || [])];
+  const seen = new Set(seeds);
+  const queue = [...seeds];
   while (queue.length) {
     for (const n of adj.get(queue.shift()) || []) {
       if (!seen.has(n)) { seen.add(n); queue.push(n); }

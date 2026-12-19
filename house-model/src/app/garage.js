@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { exterior, garageFrame, garageLink } from '../config/house.js';
 import { Builder } from './builder.js';
 import { registerLevel, buildLevelWalls, buildLevelFloors, buildLevelFurniture } from './house.js';
-import { gableRoof, slabPoly } from './roofs.js';
+import { gableRoof, hipRoof, slabPoly } from './roofs.js';
 
 export function buildGarage(M, groups, { colliders, surfaces }) {
   const g = exterior.garage;
@@ -19,7 +19,7 @@ export function buildGarage(M, groups, { colliders, surfaces }) {
   const z = g.floor;
   B.box('garage', M.drywall, f.x, f.x + f.w, f.y, f.y + f.d, z + g.ceiling, z + g.ceiling + 0.3);          // ceiling
   B.box('garage', M.stone, f.x - 0.3, f.x + f.w + 0.3, f.y - 0.3, f.y + f.d + 0.3, z - 2.5, z - 0.5);       // foundation skirt
-  gableRoof(B, M, g.roof, null, 'garageRoof');
+  if (g.roof.type === 'hip') hipRoof(B, M, g.roof, 'garageRoof'); else gableRoof(B, M, g.roof, null, 'garageRoof');
   const inner = { garage: new THREE.Group(), garageRoof: new THREE.Group() };
   B.finish(inner);
   // world = at + R(angle) · (local − anchor); plan (x, y) is world (X, Z)

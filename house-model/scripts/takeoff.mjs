@@ -1,6 +1,7 @@
 // Prints the cost-estimator quantities measured from the house config.
 //   npm run takeoff                 Phase 1 totals
 //   npm run takeoff -- --phase 2    with the pool, hot tub, pool deck and pool house
+//   npm run takeoff -- --house arrowhead   (or HOUSE=arrowhead) for the other house
 //   npm run takeoff -- --rooms      also lists every quantity room by room
 import { takeoff, QTY, levelLabel } from '../src/model/takeoff.js';
 

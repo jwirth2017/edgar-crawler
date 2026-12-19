@@ -2,7 +2,8 @@
 // labels for each level, built from the config via the shared layout module.
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { floors, build, stair, exterior, finishLevels, doors } from '../config/house.js';
+import { floors, build, stair, grandStair, exterior, finishLevels, doors } from '../config/house.js';
+import { slabPoly } from './roofs.js';
 import { deriveWalls, allRooms, roomAt, fmtFeet } from '../model/layout.js';
 import { furniture } from './furniture.js';
 import { resolveFinish } from '../model/finish.js';
@@ -49,7 +50,7 @@ export const floorZ = (levelKey, room) => FL(levelKey).floor + ((room && room.fl
 const ceilingOf = (levelKey, room) => (room && room.ceiling) || FL(levelKey).ceiling;
 
 // faces of the main block that are covered by the porch / deck (no stone wainscot)
-const COVERED_FACES = [
+const COVERED_FACES = exterior.style === 'manor' ? [] : [
   { axis: 'y', at: MAIN_BLOCK.y, from: MAIN_BLOCK.x, to: MAIN_BLOCK.x + MAIN_BLOCK.w },
   { axis: 'y', at: MAIN_BLOCK.y + MAIN_BLOCK.d, from: MAIN_BLOCK.x, to: MAIN_BLOCK.x + MAIN_BLOCK.w },
 ];
@@ -70,6 +71,7 @@ export function buildHouse(B, M, labelRoots) {
     buildLabels(key, labelRoots[key]);
   }
   buildStairs(B, M);
+  buildGrandStair(B, M);
   buildChimney(B, M);
 }
 
@@ -427,7 +429,7 @@ function buildStairs(B, M) {
   const runs = [
     { group: 'basement', f: flight(zB, zM, s.risers.basementToMain) },
     { group: 'main', f: flight(zM, zU, s.risers.mainToUpper) },
-  ];
+  ].slice(0, s.basementOnly ? 1 : 2);
   for (const { group, f } of runs) {
     // lower flight (band 1): climbs from the open end toward the landing
     for (let k = 1; k < f.r1; k++) {
@@ -450,6 +452,7 @@ function buildStairs(B, M) {
     B.surface(f.xL, f.xa + 0.01, ...band2, (x) => Math.min(f.z1, f.zl + (x - f.xL + 0.5 * s.tread) * r1), 'stair');
   }
   const [lower, upper] = runs.map((r) => r.f);
+  if (s.basementOnly) { basementStairTop(B, M, lower); return; }
   // floor slabs inside the stair box
   B.box('basement', M.concrete, s.x, s.x + s.w, s.y, s.y + s.d, zB - 0.5, zB);
   B.surface(lower.xs1, s.x + s.w, s.y, s.y + s.d, zB, 'stair-base');
@@ -482,6 +485,88 @@ function buildStairs(B, M) {
   B.collider(upper.xs1 - 0.2, upper.xs1 + 0.2, s.y, dy0, zU, zU + 3.5);
   // under-stair closet wall in the basement
   B.box('basement', M.drywall, lower.xa - 0.17, lower.xa + 0.17, dy1, s.y + s.d, zB, zM - 0.9, { collide: true });
+}
+
+/** Basement-only U-stair: main-floor slab over the top flight's end, guards around the opening. */
+function basementStairTop(B, M, lower) {
+  const s = stair;
+  const half = s.d / 2;
+  const zB = floors.basement.floor;
+  const zM = floors.main.floor;
+  B.box('basement', M.concrete, s.x, s.x + s.w, s.y, s.y + s.d, zB - 0.5, zB);
+  B.surface(lower.xs1, s.x + s.w, s.y, s.y + s.d, zB, 'stair-base');
+  const zMainBottom = floors.basement.floor + floors.basement.ceiling;
+  const b2 = [s.y + half - 0.17, s.y + s.d];
+  B.box('main', M.oakLVP, lower.xa, s.x + s.w, ...b2, zM - 0.15, zM);
+  B.box('main', M.drywall, lower.xa, s.x + s.w, ...b2, zMainBottom, zM - 0.15);
+  B.surface(lower.xa, s.x + s.w, s.y + half + 0.17, s.y + s.d, zM, 'main:stairtop');
+  const dx0 = s.x + s.landing;
+  const dy0 = s.y + half - 0.17;
+  const dy1 = s.y + half + 0.17;
+  // center wall between the flights, capped as a half-wall guard on the main floor
+  B.box('basement', M.drywall, dx0, lower.xs1, dy0, dy1, zB, zM, { collide: true });
+  B.box('main', M.drywall, dx0, s.x + s.w, dy0, dy1, zM, zM + 3.5, { collide: true });
+  B.box('main', M.oakLVP, dx0, s.x + s.w, dy0 - 0.05, dy1 + 0.05, zM + 3.5, zM + 3.65);
+  // guard across the open end of the down flight, toward the foyer
+  B.box('main', M.rail, s.x + s.w - 0.1, s.x + s.w + 0.1, s.y, dy0, zM + 3.35, zM + 3.5);
+  for (let y = s.y + 0.3; y < dy0; y += 0.42) B.box('main', M.rail, s.x + s.w - 0.03, s.x + s.w + 0.03, y - 0.03, y + 0.03, zM, zM + 3.4);
+  B.collider(s.x + s.w - 0.2, s.x + s.w + 0.2, s.y, dy0, zM, zM + 3.5);
+  B.box('basement', M.drywall, lower.xa - 0.17, lower.xa + 0.17, dy1, s.y + s.d, zB, zM - 0.9, { collide: true });
+}
+
+// ─── grand curved stair (main → upper) ──────────────────────────────────────
+function buildGrandStair(B, M) {
+  const g = grandStair;
+  if (!g) return;
+  const zM = floors.main.floor;
+  const zU = floors.upper.floor;
+  const risers = stair.risers.mainToUpper;
+  const rise = (zU - zM) / risers;
+  const treads = risers - 1;
+  const a0 = (g.a0 * Math.PI) / 180;
+  const a1 = (g.a1 * Math.PI) / 180;
+  const da = (a0 - a1) / treads;
+  const P = (a, r) => [g.cx + r * Math.cos(a), g.cy + r * Math.sin(a)];
+  const grp = 'main';
+  const railH = 3.1;
+  for (let k = 0; k < treads; k++) {
+    const aA = a0 - k * da;
+    const aB = a0 - (k + 1) * da;
+    const top = zM + (k + 1) * rise;
+    const [ia, oa, ib, ob] = [P(aA, g.rIn), P(aA, g.rOut), P(aB, g.rIn), P(aB, g.rOut)];
+    const nose = 0.08;
+    const [ian, oan] = [P(aA + nose / g.rIn, g.rIn), P(aA + nose / g.rOut, g.rOut)];
+    // oak tread with a small nosing, painted riser
+    slabPoly(B, grp, M.oakLVP, M.oakLVP, [[...ian, top], [...oan, top], [...ob, top], [...ib, top]], 0.12);
+    slabPoly(B, grp, M.trimWhite, M.trimWhite, [[...ia, top - rise], [...oa, top - rise], [...oa, top - 0.12], [...ia, top - 0.12]], 0.05);
+    // curved stringers (plaster) and the soffit underneath
+    const zb = top - rise - 0.9;
+    for (const [p, q] of [[oa, ob], [ia, ib]]) {
+      slabPoly(B, grp, M.drywall, M.drywall, [[...p, zb], [...q, zb + rise], [...q, top + 0.15], [...p, top + 0.15 - rise]], 0.18);
+    }
+    slabPoly(B, grp, M.drywall, M.drywall, [[...ia, zb], [...oa, zb], [...ob, zb + rise], [...ib, zb + rise]], 0.05);
+    // wrought-iron balusters + oak handrail on both sides
+    for (const [p, q] of [[oa, ob], [ia, ib]]) {
+      const [mx, my] = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+      B.box(grp, M.rail, mx - 0.04, mx + 0.04, my - 0.04, my + 0.04, top, top + railH);
+      slabPoly(B, grp, M.oakLVP, M.oakLVP, [[...p, top - rise / 2 + railH], [...q, top + rise / 2 + railH], [...q, top + rise / 2 + railH + 0.22], [...p, top - rise / 2 + railH + 0.22]], 0.16);
+    }
+  }
+  // starting newel + a bullnose first step flaring past the stringer
+  const foot = P(a0, (g.rIn + g.rOut) / 2);
+  const [n0] = [P(a0, g.rOut + 0.4)];
+  B.box(grp, M.trimWhite, n0[0] - 0.35, n0[0] + 0.35, n0[1] - 0.35, n0[1] + 0.05, zM, zM + 4, { collide: true });
+  B.box(grp, M.oakLVP, n0[0] - 0.45, n0[0] + 0.45, n0[1] - 0.45, n0[1] + 0.15, zM + 4, zM + 4.3);
+  void foot;
+  // walkable treads
+  B.surface(g.cx - g.rOut, g.cx + g.rOut, g.cy - g.rOut, g.cy + g.rOut, (x, y) => {
+    const r = Math.hypot(x - g.cx, y - g.cy);
+    if (r < g.rIn || r > g.rOut) return -Infinity;
+    const a = Math.atan2(y - g.cy, x - g.cx);
+    if (a > a0 || a < a1) return -Infinity;
+    const k = Math.min(treads - 1, Math.floor((a0 - a) / da));
+    return zM + (k + 1) * rise;
+  }, 'grand-stair');
 }
 
 // ─── fireplace chimney (living room → above the roof) ───────────────────────

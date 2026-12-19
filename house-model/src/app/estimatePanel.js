@@ -9,12 +9,13 @@
 import costsFile from '../config/costs.json';
 import { takeoff, QTY } from '../model/takeoff.js';
 import { estimate, estimateCSV } from '../model/estimate.js';
+import { houseId } from '../config/house.js';
 
 const PARTS = ['material', 'labor', 'other'];
 const PART_LABEL = { material: 'Material', labor: 'Labor', other: 'Other' };
 const STORE = 'house-estimate-prices-v1';
-const UI = 'house-estimate-ui';            // sessionStorage: view, open groups, collapsed
-const LAST = 'house-estimate-last';        // sessionStorage: the previous estimate, per phase, to show what changed
+const UI = `house-estimate-ui:${houseId}`;            // sessionStorage: view, open groups, collapsed
+const LAST = `house-estimate-last:${houseId}`;        // sessionStorage: the previous estimate, per phase, to show what changed
 
 let costs = costsFile;
 const session = {
@@ -149,7 +150,7 @@ export function mountEstimate(root, { phase = 1 } = {}) {
     const csv = estimateCSV(result, (k) => (QTY[k] ? QTY[k][1] : k));
     const d = new Date();
     const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    download(csv, `farmhouse-estimate-phase${result.phase}-${day}.csv`, 'text/csv');
+    download(csv, `${houseId}-estimate-phase${result.phase}-${day}.csv`, 'text/csv');
   });
   root.querySelectorAll('.est-views button[data-view]').forEach((b) => b.addEventListener('click', () => {
     state.view = b.dataset.view;

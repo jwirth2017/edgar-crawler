@@ -40,9 +40,12 @@ opens the image in a viewer; press and hold it to save it to Photos.
 
 Everything — room positions and sizes, doors, windows, stairs, ceiling heights,
 porch, deck, roofs, terrain, pool, pavilion, camera presets, sun latitude — lives
-in **`src/config/house.js`**. Walls and hallways are derived from the room
-rectangles automatically, and both the 3D model and the plan page rebuild from
-that file. The plan page flags any hallway narrower than 3'-6" and any room that
+in one config file per house: **`src/config/farmhouse.js`** (Modern White
+Farmhouse) and **`src/config/arrowhead.js`** (Arrowhead-Inspired French-country
+manor). Pick the house with the **House** menu on either page (or `?house=arrowhead`
+in the address bar); `src/config/house.js` loads the chosen one. Walls and hallways
+are derived from the room rectangles automatically, and both the 3D model and the
+plan page rebuild from that file. The plan page flags any hallway narrower than 3'-6" and any room that
 can't be reached from the stairs.
 
 Finishes are set per floor with `finish: 'good' | 'better'` and defined in
@@ -73,7 +76,7 @@ finished sq ft, material / labor / other, and every cost line grouped **By divis
 - **Try a price:** type in a line's M / L / O boxes. The total updates as you type; edits are
   kept in this browser until you reset them. **Download costs.json** writes them into a copy
   of the cost table to drop over the original.
-- **Change the house:** save `src/config/house.js` and the page reloads in the same view; a
+- **Change the house:** save its config (`src/config/farmhouse.js` / `arrowhead.js`) and the page reloads in the same view; a
   note under the total lists the lines that moved and why.
 - **Export CSV:** one row per line per room, so the Total column adds up to the estimate and
   the sheet can be pivoted by division or room.
@@ -86,6 +89,7 @@ From the terminal:
 npm run takeoff                  # every measured quantity (add -- --rooms for room by room)
 npm run estimate                 # the estimate by division (-- --rooms, -- --phase 2)
 npm run estimate -- --csv out.csv
+npm run estimate -- --house arrowhead   # the other house (or HOUSE=arrowhead)
 ```
 
 All prices start as **placeholders**: rough national averages for an order of magnitude,
@@ -96,7 +100,8 @@ cross gable's roof area is approximate.
 
 | File | What it does |
 |---|---|
-| `src/config/house.js` | All dimensions and positions |
+| `src/config/farmhouse.js`, `arrowhead.js` | All dimensions and positions, one file per house |
+| `src/config/house.js` | Picks the house (`?house=`, the House menu, or `--house` / `HOUSE=` in the scripts) |
 | `src/model/layout.js` | Walls, hallways, areas and plan checks from the room rectangles |
 | `src/model/terrain.js` | Ground height anywhere on the site (shared by the mesh and the walkthrough) |
 | `src/app/house.js` | Walls, cladding, windows/doors, floors, ceilings, stairs, labels |

@@ -170,8 +170,220 @@ export function buildPoolHouseRoof(B, M, ph, group) {
   }
 }
 
+
+// ─── French-country manor pieces: hip roofs, cross gables, turret, chimneys ──
+
+/** Hip roof over a rectangle: ridge along the long side, slopes on all four sides. */
+export function hipRoof(B, M, r, group = 'roof') {
+  const s = r.pitch / 12;
+  const o = r.overhang ?? 1.5;
+  const x0 = r.x - o, x1 = r.x + r.w + o, y0 = r.y - o, y1 = r.y + r.d + o;
+  const E = r.eave - o * s;
+  const W_ = x1 - x0, D_ = y1 - y0;
+  const h = Math.min(W_, D_) / 2;
+  const zr = E + h * s;
+  if (W_ >= D_) {
+    const ym = (y0 + y1) / 2, ra = x0 + h, rb = x1 - h;
+    slabPoly(B, group, M.roof, M.black, [[x0, y0, E], [x1, y0, E], [rb, ym, zr], [ra, ym, zr]]);
+    slabPoly(B, group, M.roof, M.black, [[x1, y1, E], [x0, y1, E], [ra, ym, zr], [rb, ym, zr]]);
+    slabPoly(B, group, M.roof, M.black, [[x0, y1, E], [x0, y0, E], [ra, ym, zr]]);
+    slabPoly(B, group, M.roof, M.black, [[x1, y0, E], [x1, y1, E], [rb, ym, zr]]);
+    if (rb > ra) B.box(group, M.black, ra, rb, ym - 0.3, ym + 0.3, zr - 0.1, zr + 0.15);
+  } else {
+    const xm = (x0 + x1) / 2, ra = y0 + h, rb = y1 - h;
+    slabPoly(B, group, M.roof, M.black, [[x0, y1, E], [x0, y0, E], [xm, ra, zr], [xm, rb, zr]]);
+    slabPoly(B, group, M.roof, M.black, [[x1, y0, E], [x1, y1, E], [xm, rb, zr], [xm, ra, zr]]);
+    slabPoly(B, group, M.roof, M.black, [[x0, y0, E], [x1, y0, E], [xm, ra, zr]]);
+    slabPoly(B, group, M.roof, M.black, [[x1, y1, E], [x0, y1, E], [xm, rb, zr]]);
+    if (rb > ra) B.box(group, M.black, xm - 0.3, xm + 0.3, ra, rb, zr - 0.1, zr + 0.15);
+  }
+  return zr;
+}
+
+/** Glass window with an arched head, in a wall plane y = at, centered on cx. */
+function archWindow(B, M, group, at, cx, w, z0, z1, out) {
+  const rad = w / 2;
+  const shape = new THREE.Shape();
+  shape.moveTo(cx - rad, z0);
+  shape.lineTo(cx + rad, z0);
+  shape.lineTo(cx + rad, z1 - rad);
+  shape.absarc(cx, z1 - rad, rad, 0, Math.PI, false);
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, { depth: 0.08, bevelEnabled: false, curveSegments: 24 });
+  g.translate(0, 0, at + out * 0.35 - 0.04);
+  B.geom(group, M.glass, g);
+  // mullions: verticals every ~2.4 ft, transoms every ~3.2 ft, limited to the arch outline
+  const fw = 0.14;
+  const yy = (a, b) => [a, b, at + out * 0.3, at + out * 0.42];
+  const nV = Math.max(2, Math.round(w / 2.4));
+  for (let i = 0; i <= nV; i++) {
+    const x = cx - rad + (w * i) / nV;
+    const dx = Math.abs(x - cx);
+    const top = z1 - rad + Math.sqrt(Math.max(0, rad * rad - dx * dx));
+    const [a, b, c, d] = yy(x - fw, x + fw);
+    B.box(group, M.black, a, b, Math.min(c, d), Math.max(c, d), z0, top);
+  }
+  for (let z = z0; z <= z1 - rad + 1e-6; z += 3.2) {
+    const [a, b, c, d] = yy(cx - rad, cx + rad);
+    B.box(group, M.black, a, b, Math.min(c, d), Math.max(c, d), z - fw, z + fw);
+  }
+  // arch rib
+  const rib = new THREE.Shape();
+  rib.absarc(cx, z1 - rad, rad, 0, Math.PI, false);
+  rib.absarc(cx, z1 - rad, rad - 0.3, Math.PI, 0, true);
+  const rg = new THREE.ExtrudeGeometry(rib, { depth: 0.14, bevelEnabled: false, curveSegments: 24 });
+  rg.translate(0, 0, at + out * 0.36 - 0.07);
+  B.geom(group, M.black, rg);
+}
+
+/**
+ * Cross gable on a front (dir +1, face y = main front) or rear (dir -1, face y = 0)
+ * wall: ridge perpendicular to the wall, gable triangle on the face, slopes running
+ * back into the hip roof behind. `project` pushes the face out past the wall (a
+ * portico on stone piers).
+ */
+export function crossGable(B, M, r, group = 'roof') {
+  const s = r.pitch / 12;
+  const o = r.overhang ?? 1;
+  const x0 = r.x0, x1 = r.x1, xm = (x0 + x1) / 2;
+  const half = (x1 - x0) / 2;
+  const zr = r.eave + half * s;
+  const dir = r.dir;
+  const face = r.wallY + dir * (r.project || 0);
+  const yF = face + dir * o;
+  const yB = r.wallY - dir * r.back;
+  const E = r.eave - o * s;
+  slabPoly(B, group, M.roof, M.black, [[x0 - o, yF, E], [x0 - o, yB, E], [xm, yB, zr], [xm, yF, zr]]);
+  slabPoly(B, group, M.roof, M.black, [[x1 + o, yB, E], [x1 + o, yF, E], [xm, yF, zr], [xm, yB, zr]]);
+  B.box(group, M.black, xm - 0.3, xm + 0.3, Math.min(yF, yB), Math.max(yF, yB), zr - 0.1, zr + 0.15);
+  const mat = r.face === 'stone' ? M.stone : M.siding;
+  const zBase = r.project ? r.eave - 1.2 : r.eave - 0.05;
+  gableTriangle(B, group, mat, 'y', face + dir * 0.1, x0, x1, zBase, zr - 0.05, 0.6);
+  // trim board under the rakes
+  if (r.project) {
+    // portico: stone piers at the outer corners, beam, and a coffered ceiling
+    const pz0 = r.floor ?? -0.5;
+    for (const px of [x0, x1 - 2]) B.box(group, M.stone, px, px + 2, Math.min(face, face - dir * 2), Math.max(face, face - dir * 2), pz0, r.eave - 1.2, { collide: true });
+    B.box(group, M.stone, x0, x1, Math.min(face, face - dir * 1.6), Math.max(face, face - dir * 1.6), r.eave - 2.2, r.eave - 1.2);
+    B.box(group, M.trimWhite, x0, x1, Math.min(r.wallY, face), Math.max(r.wallY, face), r.eave - 1.3, r.eave - 1.2);
+  }
+  if (r.window) {
+    const w = r.window;
+    if (w.arch) archWindow(B, M, group, face, w.cx ?? xm, w.w, w.z0, w.z1, dir);
+    else {
+      const t = [face + dir * 0.25, face + dir * 0.42];
+      B.box(group, M.glass, (w.cx ?? xm) - w.w / 2, (w.cx ?? xm) + w.w / 2, Math.min(...t), Math.max(...t), w.z0, w.z1, { shadow: false });
+      const n = Math.max(1, Math.round(w.w / 2));
+      for (let i = 0; i <= n; i++) {
+        const x = (w.cx ?? xm) - w.w / 2 + (w.w * i) / n;
+        B.box(group, M.black, x - 0.12, x + 0.12, Math.min(...t), Math.max(...t) + 0.05, w.z0, w.z1);
+      }
+      for (const z of [w.z0, w.z1, (w.z0 + w.z1) / 2]) B.box(group, M.black, (w.cx ?? xm) - w.w / 2, (w.cx ?? xm) + w.w / 2, Math.min(...t), Math.max(...t) + 0.05, z - 0.12, z + 0.12);
+    }
+  }
+}
+
+/** Octagonal turret against the rear wall: stone piers, two bands of glass, slate cone. */
+export function turret(B, M, t, group = 'roof') {
+  const n = 8;
+  const pts = [];
+  for (let i = 0; i <= n; i++) {
+    const a = Math.PI + (Math.PI * i) / n;          // the half facing away from the house (y < cy)
+    pts.push([t.cx + t.r * Math.cos(a), t.cy + t.r * Math.sin(a)]);
+  }
+  const bands = t.bands || [[t.z0 + 1.2, t.z0 + 9], [t.z0 + 12.5, t.z1 - 1.2]];
+  // walls belong to the floor they stand on, so the floor cutaway views show them
+  const zU = floors.upper.floor;
+  const quad = (ax, ay, bx, by, z0, z1, mat, th) => {
+    const parts = t.interior ? [[z0, Math.min(z1, zU), 'main'], [Math.max(z0, zU), z1, 'upper']] : [[z0, z1, group]];
+    for (const [a, b, g] of parts) if (b > a + 1e-3) slabPoly(B, g, mat, mat, [[ax, ay, a], [bx, by, a], [bx, by, b], [ax, ay, b]], th);
+  };
+  const pier = (x, y) => {
+    const parts = t.interior ? [[t.z0, zU, 'main'], [zU, t.z1, 'upper']] : [[t.z0, t.z1, group]];
+    for (const [a, b, g] of parts) B.box(g, M.stone, x - 0.35, x + 0.35, y - 0.35, y + 0.35, a, b);
+  };
+  for (let i = 0; i < n; i++) {
+    const [ax, ay] = pts[i];
+    const [bx, by] = pts[i + 1];
+    let z = t.z0;
+    for (const [g0, g1] of bands) {
+      quad(ax, ay, bx, by, z, g0, M.stone, 0.4);
+      quad(ax, ay, bx, by, g0, g1, M.glass, 0.05);
+      z = g1;
+    }
+    quad(ax, ay, bx, by, z, t.z1, M.stone, 0.4);
+    pier(ax, ay);
+  }
+  pier(pts[n][0], pts[n][1]);
+  // cone: full octagon so it closes against the wall
+  const apex = [t.cx, t.cy, t.z1 + t.roofH];
+  const ro = t.r + 1;
+  for (let i = 0; i < 2 * n; i++) {
+    const a0 = (Math.PI * i) / n, a1 = (Math.PI * (i + 1)) / n;
+    slabPoly(B, group, M.roof, t.interior ? M.drywall : M.black, [[t.cx + ro * Math.cos(a0), t.cy + ro * Math.sin(a0), t.z1 - 0.6], [t.cx + ro * Math.cos(a1), t.cy + ro * Math.sin(a1), t.z1 - 0.6], apex]);
+  }
+  B.box(group, M.black, t.cx - 0.15, t.cx + 0.15, t.cy - 0.15, t.cy + 0.15, apex[2], apex[2] + 2.5);
+  if (!t.interior) return;
+  // inside: the turret is part of the dining room — oak floor at the main level, walkable,
+  // glass you can't walk through, and a plaster cone ceiling overhead
+  const fl = 0;
+  for (let i = 0; i < n; i++) {
+    slabPoly(B, 'main', M.oakLVP, M.drywall, [[t.cx, t.cy, fl], [pts[i][0], pts[i][1], fl], [pts[i + 1][0], pts[i + 1][1], fl]], 0.15);
+  }
+  const apo = t.r * Math.cos(Math.PI / (2 * n));
+  B.surface(t.cx - t.r, t.cx + t.r, t.cy - t.r, t.cy, (x, y) => (Math.hypot(x - t.cx, y - t.cy) <= apo ? fl : -Infinity), 'turret');
+  for (let i = 0; i < n; i++) {
+    const [ax, ay] = pts[i];
+    const [bx, by] = pts[i + 1];
+    for (let k = 0; k <= 4; k++) {
+      const x = ax + ((bx - ax) * k) / 4, y = ay + ((by - ay) * k) / 4;
+      B.collider(x - 0.35, x + 0.35, y - 0.35, y + 0.35, fl, fl + 8);
+    }
+  }
+  // window seat / sill ledge at the base of the lower glass band, inside
+  for (let i = 0; i < n; i++) {
+    const [ax, ay] = pts[i];
+    const [bx, by] = pts[i + 1];
+    const k = 0.88;
+    const [cx2, cy2] = [t.cx + (ax - t.cx) * k, t.cy + (ay - t.cy) * k];
+    const [dx2, dy2] = [t.cx + (bx - t.cx) * k, t.cy + (by - t.cy) * k];
+    slabPoly(B, 'main', M.trimWhite, M.trimWhite, [[ax, ay, fl + 1.2], [bx, by, fl + 1.2], [dx2, dy2, fl + 1.2], [cx2, cy2, fl + 1.2]], 0.12);
+  }
+}
+
+/** Juliet balconies: stone slab on corbels with a black iron rail. */
+export function balconies(B, M, list, zFloor, group = 'roof') {
+  for (const b of list || []) {
+    const y0 = b.y, y1 = b.y + b.d;
+    B.box(group, M.stone, b.x0, b.x1, y0, y1, zFloor - 0.6, zFloor);
+    for (const x of [b.x0 + 0.6, b.x1 - 1.4]) B.box(group, M.stone, x, x + 0.8, y0, y1 - 0.3, zFloor - 2.2, zFloor - 0.6);
+    B.box(group, M.rail, b.x0 + 0.1, b.x1 - 0.1, y1 - 0.25, y1 - 0.1, zFloor + 3.2, zFloor + 3.35);
+    for (const x of [b.x0 + 0.15, b.x1 - 0.3]) B.box(group, M.rail, x, x + 0.15, y0, y1 - 0.1, zFloor + 3.2, zFloor + 3.35);
+    for (let x = b.x0 + 0.2; x < b.x1 - 0.1; x += 0.42) B.box(group, M.rail, x, x + 0.06, y1 - 0.22, y1 - 0.14, zFloor, zFloor + 3.2);
+  }
+}
+
+/** Plain stone pieces: door surrounds, pilasters. */
+export function surrounds(B, M, list, group = 'roof') {
+  for (const r of list || []) B.box(group, M.stone, r.x0, r.x1, r.y0, r.y1, r.z0, r.z1);
+}
+
+/** Free-standing stone chimneys (beyond the fireplace flue the house builds itself). */
+export function chimneys(B, M, list, group = 'roof') {
+  for (const c of list || []) {
+    B.box(group, M.stone, c.x, c.x + c.w, c.y, c.y + c.d, c.z0, c.top, { collide: true });
+    B.box(group, M.stone, c.x - 0.4, c.x + c.w + 0.4, c.y - 0.4, c.y + c.d + 0.4, c.top - 1.4, c.top - 0.9);
+    for (let i = 0; i < (c.pots || 2); i++) {
+      const px = c.x + 0.6 + i * 1.5;
+      B.box(group, M.terracotta || M.black, px, px + 0.8, c.y + c.d / 2 - 0.4, c.y + c.d / 2 + 0.4, c.top, c.top + 1.6);
+    }
+  }
+}
+
 export function buildRoofs(B, M) {
   for (const r of exterior.roofs) {
+    if (r.type === 'hip') { hipRoof(B, M, r); continue; }
+    if (r.type === 'xgable') { crossGable(B, M, r); continue; }
     if (r.type === 'gable') {
       const cross = exterior.roofs.find((c) => c.type === 'crossGable');
       const notch = r.id === 'main' && cross ? [cross.centerX - cross.width / 2, cross.centerX + cross.width / 2] : null;
@@ -196,8 +408,12 @@ export function buildRoofs(B, M) {
       }
     }
   }
-  porchRoof(B, M);
+  if (!exterior.porch.noRoof) porchRoof(B, M);
   deckCover(B, M);
+  if (exterior.turret) turret(B, M, exterior.turret);
+  chimneys(B, M, exterior.chimneys);
+  balconies(B, M, exterior.balconies, floors.upper.floor);
+  surrounds(B, M, exterior.surrounds);
 }
 
 function porchRoof(B, M) {

@@ -53,6 +53,11 @@ function porch(B, M, lanterns) {
     B.box(g, M.stone, p.steps.x, p.steps.x + p.steps.w, y0, y0 + 1.1, walk - 1, top);
     B.surface(p.steps.x, p.steps.x + p.steps.w, y0, y0 + 1.1, top, 'porch-step');
   }
+  if (p.noPosts) {
+    const entry = floors.main.openings.find((o) => o.kind === 'entry');
+    if (entry) for (const x of [entry.from - 1.2, entry.to + 1.2]) lantern(B, M, lanterns, x, p.y + 0.5, 6.5);
+    return;
+  }
   // cedar posts on stone bases + beam
   const posts = Math.round(p.w / p.postSpacing);
   const zBeam = p.roofLow - 0.6;
@@ -78,7 +83,7 @@ function deck(B, M, lanterns) {
   B.surface(d.x, d.x + d.w, d.y, d.y + d.d, zTop, 'deck');
   // beam + stone piers down to the patio
   const patio = site.terrain.walkoutGrade;
-  B.box(g, M.cedar, d.x, d.x + d.w, d.y + 0.2, d.y + 1.4, zBot - 1, zBot);
+  B.box(g, d.stone ? M.stone : M.cedar, d.x, d.x + d.w, d.y + 0.2, d.y + 1.4, zBot - 1, zBot);
   const count = Math.round(d.w / d.pierSpacing);
   for (let i = 0; i <= count; i++) {
     const x = d.x + (d.w - d.pierSize) * (i / count);
@@ -86,7 +91,7 @@ function deck(B, M, lanterns) {
     B.box(g, M.trimWhite, x - 0.15, x + d.pierSize + 0.15, d.y - 0.15, d.y + d.pierSize + 0.15, zBot - 1.25, zBot - 1);
   }
   // under-deck ceiling for the covered patio
-  B.box(g, M.cedar, d.x, d.x + d.w, d.y, d.y + d.d, zBot - 0.15, zBot);
+  B.box(g, d.stone ? M.trimWhite : M.cedar, d.x, d.x + d.w, d.y, d.y + d.d, zBot - 0.15, zBot);
   // cable railing on the open sides (gap at the stair)
   const st = d.stairs;
   if (st.x > d.x + 0.5) cableRail(B, M, g, [[d.x, d.y], [st.x, d.y]], zTop, d.railHeight);

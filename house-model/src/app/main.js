@@ -13,6 +13,11 @@ import { solarPosition, applySun, compassName } from './sun.js';
 import { Walker } from './walk.js';
 import { buildGarage } from './garage.js';
 import { mountEstimate } from './estimatePanel.js';
+import { houseId } from '../config/house.js';
+import { mountHouseSwitch, showHouseName } from '../houseSwitch.js';
+
+showHouseName('3D model');
+mountHouseSwitch(document.getElementById('houseSwitch'), { keep: ['phase'] });
 
 // ─── renderer, scene, camera ─────────────────────────────────────────────────
 const host = document.getElementById('app');
@@ -96,7 +101,7 @@ const kept = (() => {
     const k = JSON.parse(sessionStorage.getItem(KEEP) || 'null');
     sessionStorage.removeItem(KEEP);
     const deepLink = /[?&](view|preset|phase)=/.test(location.search);
-    return k && Date.now() - k.at < 60000 && !deepLink ? k : null;
+    return k && k.house === houseId && Date.now() - k.at < 60000 && !deepLink ? k : null;
   } catch { return null; }
 })();
 let phase = kept ? kept.phase : phases.default;
@@ -367,7 +372,7 @@ if (import.meta.hot) {
   import.meta.hot.on('vite:beforeFullReload', () => {
     try {
       sessionStorage.setItem(KEEP, JSON.stringify({
-        at: Date.now(), phase, mode: mode === 'walk' ? 'exterior' : mode, walked: mode === 'walk',
+        at: Date.now(), house: houseId, phase, mode: mode === 'walk' ? 'exterior' : mode, walked: mode === 'walk',
         eye: camera.position.toArray(), target: controls.target.toArray(),
       }));
     } catch { /* no storage */ }

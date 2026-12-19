@@ -151,6 +151,9 @@
         #estimate.collapsed { left: auto; min-width: 0; padding: 8px 10px; }
         #estimate.collapsed .est-sub { display: none; }
       }
+      .house-row { display: flex; align-items: center; gap: 8px; margin: -2px 0 10px; }
+      .house-row .cap { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+      .house-switch { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px; border: 1px solid #cfc8b8; background: #fff; color: inherit; }
     </style>
   </head>
   <body>
@@ -171,11 +174,12 @@
     <aside id="panel">
       <div id="panelHead">
         <span class="grab"></span>
-        <h1>Modern White Farmhouse</h1>
+        <h1 data-house-name>Modern White Farmhouse</h1>
         <button id="moreBtn" aria-expanded="false">More ▴</button>
       </div>
-      <h1>Modern White Farmhouse</h1>
-      <p class="sub">All dimensions to scale, in feet · <a href="./plans.html">floor plans</a></p>
+      <h1 data-house-name>Modern White Farmhouse</h1>
+      <p class="sub">All dimensions to scale, in feet · <a href="./plans.html" id="plansLink">floor plans</a></p>
+      <div class="house-row"><span class="cap">House</span><span id="houseSwitch"></span></div>
       <div class="section always">
         <div class="cap">View</div>
         <div class="btns" id="views">
