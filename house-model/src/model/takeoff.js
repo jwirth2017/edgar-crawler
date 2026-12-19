@@ -8,7 +8,7 @@
 //   warnings, notes
 // The quantity keys are the `qty` names used in src/config/costs.json; QTY
 // below says what each one measures.
-import { floors, exterior, site, phases, build } from '../config/house.js';
+import { floors, exterior, site, phases, build, grandStair } from '../config/house.js';
 import { allRooms, deriveWalls, roomAt } from './layout.js';
 import { resolveFinish, roomInPhase } from './finish.js';
 
@@ -27,8 +27,12 @@ export const QTY = {
   'area.atticFloor':     ['sq ft',     'Ceilings under the attic: upper floor + one-story wing'],
   'area.extWall.gross':  ['sq ft',     'Exterior wall area, framed and sided, incl. gable ends'],
   'area.extWall.net':    ['sq ft',     'Exterior wall area less windows and doors'],
-  'area.stone':          ['sq ft',     'Stone wainscot (3.5 ft band where the porch and deck do not cover the wall)'],
-  'area.roof':           ['sq ft',     'Roof surface, along the slope, incl. overhangs'],
+  'area.siding':         ['sq ft',     'Sided exterior wall (all of it on the farmhouse; none on the all-stone manor)'],
+  'area.stone':          ['sq ft',     'Stone veneer: the wainscot band, or every wall on the all-stone manor (plus the turret)'],
+  'area.customGlass':    ['sq ft',     'Custom fixed glazing: turret glass bands, arched / tall gable windows'],
+  'area.roof':           ['sq ft',     'Roof surface, along the slope, incl. overhangs (framing and sheathing)'],
+  'area.roof.metal':     ['sq ft',     'Roof finished in standing-seam metal'],
+  'area.roof.slate':     ['sq ft',     'Roof finished in slate (manor)'],
   'area.drywall':        ['sq ft',     'Drywall: wall faces + ceilings'],
   'area.paint':          ['sq ft',     'Painted surfaces: walls + ceilings of finished rooms, painted block'],
   'area.floor.carpet':   ['sq ft',     'Carpet'],
@@ -38,9 +42,11 @@ export const QTY = {
   'area.floor.special':  ['sq ft',     'Turf, stall mats, theater carpet'],
   'area.countertop':     ['sq ft',     'Countertop surface (counters, vanities, islands)'],
   'area.porch':          ['sq ft',     'Front porch'],
-  'area.deck':           ['sq ft',     'Rear deck'],
+  'area.deck':           ['sq ft',     'Rear deck (framed)'],
+  'area.terrace':        ['sq ft',     'Raised stone terrace in place of a framed deck'],
   'area.pavers':         ['sq ft',     'Pavers: covered patio + paver grid'],
   'area.gravel':         ['sq ft',     'Gravel driveway + motor court'],
+  'area.concreteDrive':  ['sq ft',     'Circular front drive (concrete), less where it overlaps the court'],
   'area.poolDeck':       ['sq ft',     'Pool deck (less pool, hot tub, pool house)'],
   'area.poolHouse':      ['sq ft',     'Pool house, enclosed'],
   'length.foundation':   ['linear ft', 'Footings under every outside wall (house + garage)'],
@@ -67,7 +73,9 @@ export const QTY = {
   'count.kitchen':       ['each',      'Kitchens'],
   'count.appliance':     ['each',      'Appliances drawn in the plan (laundry, ovens, bar fridges)'],
   'count.fireplace':     ['each',      'Fireplaces'],
-  'count.stairFlight':   ['each',      'Interior stair flights'],
+  'count.stairFlight':   ['each',      'Interior stair flights (straight / U-stair)'],
+  'count.curvedStair':   ['each',      'Curved grand stair'],
+  'count.chimney':       ['each',      'Freestanding masonry chimneys (beyond the fireplace flue)'],
   'count.outdoorKitchen':['each',      'Outdoor kitchen'],
   'count.stubOut':       ['each',      'Utility stub-outs'],
   'count.pool':          ['each',      'Pool'],
@@ -148,6 +156,31 @@ function gable(r, abutting) {
 }
 
 /**
+ * Hip roof: every side slopes, so its surface is the plan area (with overhangs)
+ * times the slope factor. A side that butts into another building gets no
+ * overhang and no gutter.
+ */
+function hip(r, abutting) {
+  const s = r.pitch / 12;
+  const o = (side) => (abutting(r, side) ? 0 : (r.overhang ?? 1.5));
+  const W = r.w + o('x0') + o('x1');
+  const D = r.d + o('y0') + o('y1');
+  const eave = ['x0', 'x1', 'y0', 'y1'].filter((side) => !abutting(r, side))
+    .reduce((t, side) => t + (side[0] === 'x' ? D : W), 0);
+  return { area: W * D * Math.hypot(1, s), eave };
+}
+
+const inPoly = (pts, x, y) => {
+  let c = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i];
+    const [xj, yj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+};
+
+/**
  * Measure everything. `phase` 1 = initial build; 2 = also the pool, hot tub,
  * pool deck and pool house (and the theater finished).
  */
@@ -183,6 +216,8 @@ export function takeoff({ phase = phases.default } = {}) {
     return exterior.roofs.find((q) => q.id === 'wing').eave - f.floor;
   };
   const ceilingOf = (key, r) => r.ceiling || levels[key].ceiling;
+  const manor = exterior.style === 'manor';     // all-stone walls, slate roofs
+  const addRoof = (area) => { add('area.roof', area, ...HOUSE); add(manor ? 'area.roof.slate' : 'area.roof.metal', area, ...HOUSE); };
   // the main block's front and rear faces sit under the porch / deck: no stone band there
   const onPorchOrDeck = (key, w, a, b) => key === 'main' && w.axis === 'y'
     && (Math.abs(w.at - mainBlock.y) < EPS || Math.abs(w.at - (mainBlock.y + mainBlock.d)) < EPS)
@@ -238,7 +273,7 @@ export function takeoff({ phase = phases.default } = {}) {
         if (key === 'main' || key === 'garage') add('length.foundation', len, ...HOUSE);
         if (key === 'basement' && !walkout) add('length.basementWall', len, ...HOUSE);
         // stone wainscot: main level + garage, except the faces under the porch / deck
-        if ((key === 'main' || key === 'garage') && !onPorchOrDeck(key, w, a, b)) add('area.stone', len * exterior.wainscotHeight, ...HOUSE);
+        if (!manor && (key === 'main' || key === 'garage') && !onPorchOrDeck(key, w, a, b)) add('area.stone', len * exterior.wainscotHeight, ...HOUSE);
       }
       if (!ext) for (const r of sides) add('length.intWall', len / 2, key, roomName(key, r));
 
@@ -274,7 +309,7 @@ export function takeoff({ phase = phases.default } = {}) {
         if (ext && !covered) {
           const walkout = key === 'basement' && w.axis === 'y' && Math.abs(w.at) < EPS;
           if (key !== 'basement' || walkout) add('area.extWall.net', -hole, ...HOUSE);
-          if ((key === 'main' || key === 'garage') && !onPorchOrDeck(key, w, m, m)) {
+          if (!manor && (key === 'main' || key === 'garage') && !onPorchOrDeck(key, w, m, m)) {
             add('area.stone', -sz.w * Math.max(0, Math.min(exterior.wainscotHeight, sz.head) - sz.sill), ...HOUSE);
           }
         }
@@ -351,6 +386,7 @@ export function takeoff({ phase = phases.default } = {}) {
   }
   const stairLevels = LEVEL_KEYS.filter((k) => floors[k].rooms.some((r) => r.stair)).length;
   add('count.stairFlight', 2 * Math.max(0, stairLevels - 1), 'main', 'Stairs');   // U-stair: two flights per story
+  if (grandStair) add('count.curvedStair', 1, 'main', (floors.main.rooms.find((r) => r.id === 'foyer') || { name: 'Foyer' }).name);
 
   // ── structure ──
   const basementFP = floors.basement.footprint.reduce((s, f) => s + rectArea(f), 0);
@@ -373,38 +409,73 @@ export function takeoff({ phase = phases.default } = {}) {
   };
   const roofs = [...exterior.roofs, ...(garage && garage.roof ? [garage.roof] : [])];
   const mainRoof = exterior.roofs.find((r) => r.id === 'main');
+  const glass = (area) => { add('area.customGlass', area, ...HOUSE); add('area.extWall.net', -area, ...HOUSE); };
   for (const r of roofs) {
-    if (r.type === 'gable') {
+    if (r.type === 'hip') {
+      const h = hip(r, abutting);
+      addRoof(h.area);
+      add('length.eave', h.eave, ...HOUSE);
+    } else if (r.type === 'xgable') {
+      // a gable facing the front or rear, on top of the hip roof behind it: where the two
+      // overlap only the steeper slope shows, so add the extra over the host roof's slope
+      const W = r.x1 - r.x0;
+      const o = r.overhang ?? 1;
+      const xm = (r.x0 + r.x1) / 2;
+      const host = roofs.find((q) => q.type === 'hip' && xm > q.x && xm < q.x + q.w
+        && (Math.abs(q.y - r.wallY) < EPS || Math.abs(q.y + q.d - r.wallY) < EPS)) || mainRoof;
+      const plan = (W + 2 * o) * (r.back + o + (r.project || 0));
+      addRoof(plan * Math.max(0, Math.hypot(1, r.pitch / 12) - Math.hypot(1, host.pitch / 12)));
+      const tri = 0.5 * W * (W / 2) * (r.pitch / 12);   // the gable face above the eave
+      add('area.extWall.gross', tri, ...HOUSE);
+      add('area.extWall.net', tri, ...HOUSE);
+      if (r.window) glass(r.window.w * (r.window.z1 - r.window.z0));
+    } else if (r.type === 'gable') {
       const g = gable(r, abutting);
-      add('area.roof', g.area, ...HOUSE);
+      addRoof(g.area);
       add('length.eave', g.eave, ...HOUSE);
       add('area.extWall.gross', g.gableEnds, ...HOUSE);
       add('area.extWall.net', g.gableEnds, ...HOUSE);
     } else if (r.type === 'crossGable') {
       // the steeper center gable replaces part of the main roof: add the difference
       const plan = (r.width + 2 * r.overhang) * (mainBlock.d + 2 * r.overhang);
-      add('area.roof', plan * (Math.hypot(1, r.pitch / 12) - Math.hypot(1, mainRoof.pitch / 12)), ...HOUSE);
+      addRoof(plan * (Math.hypot(1, r.pitch / 12) - Math.hypot(1, mainRoof.pitch / 12)));
       const tri = 2 * 0.5 * r.width * (r.width / 2) * (r.pitch / 12);
       add('area.extWall.gross', tri, ...HOUSE);
       add('area.extWall.net', tri, ...HOUSE);
     }
   }
+  // glass turret: a half 16-sided drum of stone with two glass bands, under a slate cone
+  const t = exterior.turret;
+  if (t) {
+    const side = 2 * t.r * Math.sin(Math.PI / 16);
+    const perim = 8 * side;
+    const bands = t.bands || [[t.z0 + 1.2, t.z0 + 9], [t.z0 + 12.5, t.z1 - 1.2]];
+    const g = perim * bands.reduce((s, [a, b]) => s + (b - a), 0);
+    add('area.customGlass', g, ...HOUSE);
+    add('area.stone', perim * (t.z1 - t.z0) - g, ...HOUSE);
+    const ro = t.r + 1;
+    const slant = Math.hypot(t.roofH + 0.6, ro * Math.cos(Math.PI / 16));
+    addRoof(16 * 0.5 * (2 * ro * Math.sin(Math.PI / 16)) * slant);
+  }
+  add('count.chimney', (exterior.chimneys || []).length, ...HOUSE);
   const p = exterior.porch;
   if (p) {
-    const slope = (p.roofHigh - p.roofLow) / p.d;
-    add('area.roof', (p.w + 2) * (p.d + 1) * Math.hypot(1, slope), ...HOUSE);
-    add('length.eave', p.w + 2, ...HOUSE);
+    if (!p.noRoof) {
+      const slope = (p.roofHigh - p.roofLow) / p.d;
+      addRoof((p.w + 2) * (p.d + 1) * Math.hypot(1, slope));
+      add('length.eave', p.w + 2, ...HOUSE);
+    }
     add('area.porch', p.w * p.d, ...OUT);
   }
   const deck = exterior.deck;
   if (deck) {
-    add('area.deck', deck.w * deck.d, ...OUT);
+    add(deck.stone ? 'area.terrace' : 'area.deck', deck.w * deck.d, ...OUT);
     const gate = deck.gate ? deck.gate.y1 - deck.gate.y0 : 0;
     add('length.railing', deck.w + 2 * deck.d - (deck.stairs ? deck.stairs.w : 0) - gate, ...OUT);
     if (deck.kitchen) add('count.outdoorKitchen', 1, ...OUT);
     const c = deck.cover;
     if (c) {
-      add('area.roof', (c.w + 2) * (c.d + 1) * Math.hypot(1, c.pitch / 12), ...HOUSE);
+      addRoof((c.w + 2) * (c.d + 1) * Math.hypot(1, c.pitch / 12));
       add('length.eave', (c.w + 2) + 2 * (c.d + 1), ...HOUSE);
     }
   }
@@ -420,6 +491,33 @@ export function takeoff({ phase = phases.default } = {}) {
     add('area.gravel', len * dw.width, ...OUT);
   }
   for (const c of site.courtyard || []) add('area.gravel', c.poly ? polyArea(c.poly) : rectArea(c), ...OUT);
+  // circular drive: the oval ring plus its links, less what the court / driveway already pave
+  const cd = site.circleDrive;
+  if (cd) {
+    const ring = (x, y) => {
+      const q = ((x - cd.cx) / cd.rx) ** 2 + ((y - cd.cy) / cd.ry) ** 2;
+      const qi = ((x - cd.cx) / (cd.rx - cd.width)) ** 2 + ((y - cd.cy) / (cd.ry - cd.width)) ** 2;
+      return q <= 1 && qi > 1;
+    };
+    const paved = (x, y) => (site.courtyard || []).some((c) => (c.poly ? inPoly(c.poly, x, y) : inside(c, x, y)))
+      || (dw && dw.path.slice(1).some(([bx, by], i) => {
+        const [ax, ay] = dw.path[i];
+        const L = Math.hypot(bx - ax, by - ay);
+        const u = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L;
+        return u >= 0 && u <= L && Math.abs(((x - ax) * (by - ay) - (y - ay) * (bx - ax)) / L) <= dw.width / 2;
+      }));
+    const pts = [...(cd.links || []).flat(), [cd.cx - cd.rx, cd.cy - cd.ry], [cd.cx + cd.rx, cd.cy + cd.ry]];
+    const [x0, x1] = [Math.min(...pts.map((q) => q[0])), Math.max(...pts.map((q) => q[0]))];
+    const [y0, y1] = [Math.min(...pts.map((q) => q[1])), Math.max(...pts.map((q) => q[1]))];
+    const step = 0.25;
+    let n = 0;
+    for (let x = x0 + step / 2; x < x1; x += step) {
+      for (let y = y0 + step / 2; y < y1; y += step) {
+        if ((ring(x, y) || (cd.links || []).some((l) => inPoly(l, x, y))) && !paved(x, y)) n++;
+      }
+    }
+    add('area.concreteDrive', n * step * step, ...OUT);
+  }
   for (const f of site.furniture || []) {
     if (f.type === 'shower') { add('count.shower', 1, ...OUT); add('count.fixture', 1, ...OUT); }
   }
@@ -440,6 +538,10 @@ export function takeoff({ phase = phases.default } = {}) {
   // add the always-present lump sum
   add('one', 1, ...HOUSE);
 
+  // cladding: the net exterior wall is sided on the farmhouse, stone on the manor
+  const netWall = items.filter((i) => i.key === 'area.extWall.net').reduce((s, i) => s + i.qty, 0);
+  add(manor ? 'area.stone' : 'area.siding', netWall, ...HOUSE);
+
   const totals = {};
   for (const it of items) totals[it.key] = (totals[it.key] || 0) + it.qty;
   for (const k of Object.keys(QTY)) totals[k] = totals[k] || 0;
@@ -451,6 +553,10 @@ export function takeoff({ phase = phases.default } = {}) {
       'The center cross gable is approximate (its extra slope over the main roof).',
       'Appliances: a 5 ft block counts as two machines (washer + dryer); mechanical-room equipment is left to HVAC / plumbing.',
       'The pool house is one all-in line; its rooms are not in the house quantities.',
+      ...(manor ? [
+        'Manor: cross gables add only the extra slope over the hip roof behind them; valleys are not priced separately.',
+        'Manor: arched windows are measured as rectangles; the turret floor (about 60 sq ft) is not in the floor areas, matching the plans page.',
+      ] : []),
     ],
   };
 }
