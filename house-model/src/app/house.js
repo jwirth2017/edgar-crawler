@@ -202,8 +202,13 @@ function cladding(B, M, key, w, p, out, t, zRef) {
   rect(p.z0, Math.min(p.z1, wains), M.stone);
   rect(Math.max(p.z0, wains), p.z1, M.siding);
   if (p.z1 > wains && p.z0 < wains) {
-    // cap on the stone wainscot
-    B.box(key, M.trimWhite, ...rectAlong(w, p.a - 0.07, p.b + 0.07, o0, out * (t / 2 + 0.2)), wains - 0.12, wains);
+    if (exterior.style === 'manor') {
+      // all-stone manor: a projecting stone belt course at the upper floor line
+      B.box(key, M.stone, ...rectAlong(w, p.a - 0.3, p.b + 0.3, o0, out * (t / 2 + 0.35)), wains - 0.55, wains);
+    } else {
+      // cap on the stone wainscot
+      B.box(key, M.trimWhite, ...rectAlong(w, p.a - 0.07, p.b + 0.07, o0, out * (t / 2 + 0.2)), wains - 0.12, wains);
+    }
   }
 }
 
