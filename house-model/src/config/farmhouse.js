@@ -750,7 +750,7 @@ export const phases = {
 export const sun = {
   latitude: 36,          // degrees north
   month: 6, day: 21,     // default date (summer solstice)
-  hour: 18.5,            // default time of day, 24 h clock (solar time)
+  hour: 9.5,             // default time of day, 24 h clock (solar time)
 };
 
 // Camera presets. Exterior views orbit around `target`; interior views put

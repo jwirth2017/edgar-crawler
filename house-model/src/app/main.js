@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
-import { Sky } from 'three/addons/objects/Sky.js';
 import { floors, sun as sunConfig, views, phases } from '../config/house.js';
 import { Builder } from './builder.js';
 import { makeMaterials } from './materials.js';
@@ -9,7 +8,11 @@ import { buildHouse, LEVELS } from './house.js';
 import { buildExterior, siteFurniture } from './exterior.js';
 import { buildRoofs } from './roofs.js';
 import { buildTerrain, buildPoolAndYard } from './site.js';
-import { solarPosition, applySun, compassName } from './sun.js';
+import { solarPosition, applySun, applyExposure, compassName } from './sun.js';
+import { createSky } from './sky.js';
+import { createPost } from './post.js';
+import { buildTrees } from './trees.js';
+import { time as waterTime } from './shaders.js';
 import { Walker } from './walk.js';
 import { buildGarage } from './garage.js';
 import { mountEstimate } from './estimatePanel.js';
@@ -24,8 +27,6 @@ mountHouseSwitch(document.getElementById('houseSwitch'), { keep: ['phase'] });
 const host = document.getElementById('app');
 const TOUCH = matchMedia('(pointer: coarse)').matches;
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, TOUCH ? 1.5 : 2));
-renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -36,7 +37,7 @@ const labelRenderer = new CSS2DRenderer({ element: document.getElementById('labe
 labelRenderer.setSize(innerWidth, innerHeight);
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog('#b8c7d3', 450, 2200);
+scene.fog = new THREE.Fog('#b8c7d3', 350, 2900);
 const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.3, 8000);
 
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -47,10 +48,7 @@ controls.minDistance = 8;
 controls.maxDistance = 900;
 
 // ─── lights + sky ────────────────────────────────────────────────────────────
-const sky = new Sky();
-sky.scale.setScalar(5000);
-sky.material.uniforms.mieDirectionalG.value = 0.8;
-scene.add(sky);
+const sky = createSky(renderer, scene);
 const hemi = new THREE.HemisphereLight('#cfe3ff', '#6b6150', 0.9);
 scene.add(hemi);
 const ambient = new THREE.AmbientLight('#ffffff', 0.3);
@@ -89,7 +87,13 @@ siteFurniture(B, M);
 B.finish(groups);
 const terrainMeshes = buildTerrain(M);
 for (const m of terrainMeshes) groups.site.add(m);
+for (const m of buildTrees({ touch: TOUCH })) groups.site.add(m);
 buildGarage(M, groups, { colliders: B.colliders, surfaces: B.surfaces });
+
+// nothing in the model moves on its own, so shadows are redrawn only when the sun or what's shown changes
+renderer.shadowMap.autoUpdate = false;
+const shadowsChanged = () => { renderer.shadowMap.needsUpdate = true; };
+const post = createPost(renderer, scene, camera, { touch: TOUCH });
 
 const walker = new Walker(camera, renderer.domElement, { colliders: B.colliders, surfaces: B.surfaces });
 
@@ -110,6 +114,7 @@ const estimatePanel = mountEstimate(document.getElementById('estimate'), { phase
 /** Phase-only parts of a level (e.g. the Phase 2 theater) follow both the level and the phase. */
 function syncPhaseVariants() {
   for (const l of LEVELS) for (const ph of [1, 2]) groups[`${l}@${ph}`].visible = groups[l].visible && phase === ph;
+  shadowsChanged();
 }
 function setPhase(ph) {
   phase = ph;
@@ -302,11 +307,13 @@ function fmtTime(h) {
   const ap = hh >= 12 ? 'pm' : 'am';
   return `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${ap}`;
 }
+let daylight = { day: 1, dusk: 0 };
 function updateSun() {
   const hour = Number(timeInput.value);
   const month = Number(monthSel.value);
   const pos = solarPosition(sunConfig.latitude, month, month === sunConfig.month ? sunConfig.day : 21, hour);
-  applySun({ sun: sunLight, hemi, ambient, sky, renderer, scene, M }, pos);
+  daylight = applySun({ sun: sunLight, hemi, ambient, sky, scene, M }, pos);
+  shadowsChanged();
   document.getElementById('sunInfo').textContent = pos.altitude > -1
     ? `${fmtTime(hour)} · sun ${Math.round(pos.altitude)}° ${compassName(pos.azimuth)}`
     : `${fmtTime(hour)} · after sunset`;
@@ -320,7 +327,7 @@ updateSun();
 // sandboxed frame): long-press on a phone, or right-click → Save on desktop.
 const shotView = document.getElementById('shotView');
 document.getElementById('shot').addEventListener('click', () => {
-  renderer.render(scene, camera);
+  post.render();
   document.getElementById('shotImg').src = renderer.domElement.toDataURL('image/png');
   document.getElementById('shotHint').textContent = TOUCH
     ? 'Press and hold the image to save it to Photos.'
@@ -333,9 +340,20 @@ document.getElementById('shotClose').addEventListener('click', () => { shotView.
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
+  post.resize();
   labelRenderer.setSize(innerWidth, innerHeight);
 });
+
+// ?static=1 renders only on request (used by automated screenshots on machines without a GPU)
+const STATIC = new URLSearchParams(location.search).has('static');
+let inside = 0;
+/** 1 when the walker is under one of the house's (or pool house's) own floors or roofs. */
+function indoors() {
+  const { x, z } = camera.position;
+  const boxes = LEVELS.flatMap((l) => floors[l].footprint || []);
+  if (phase === 2) boxes.push(...phases[2].poolHouse.footprint);
+  return boxes.some((r) => x > r.x && x < r.x + r.w && z > r.y && z < r.y + r.d) ? 1 : 0;
+}
 
 const clock = new THREE.Clock();
 function frame() {
@@ -349,13 +367,16 @@ function frame() {
   }
   if (mode === 'walk') walker.update(dt);
   else controls.update();
-  renderer.render(scene, camera);
+  // ease between daylight and indoor light as you walk in and out
+  const want = mode === 'walk' ? indoors() : mode === 'exterior' ? 0 : 0.45;
+  inside += (want - inside) * (STATIC ? 1 : Math.min(1, dt * 3));
+  applyExposure({ hemi, ambient, renderer, scene, M }, daylight, inside);
+  waterTime.value += dt;
+  post.render();
+  if (!STATIC) post.watch(dt);
   labelRenderer.render(scene, camera);
   if (!STATIC) requestAnimationFrame(frame);
 }
-// ?static=1 renders only on request (used by automated screenshots on machines without a GPU)
-const STATIC = new URLSearchParams(location.search).has('static');
-
 camera.position.copy(HOME_EYE);
 controls.target.copy(HOME_TARGET);
 setMode('exterior', { fly: false });
@@ -395,7 +416,7 @@ if (kept) {
   }
 }
 window.__house = {
-  walker, setMode, goPreset, setPhase, colliders: B.colliders.length, surfaces: B.surfaces.length, camera, controls,
+  walker, setMode, goPreset, setPhase, post, colliders: B.colliders.length, surfaces: B.surfaces.length, camera, controls,
   // advance animations instantly and draw one frame (for automated checks)
   render(steps = 1) { if (anim) anim.ms = 1; for (let i = 0; i < steps; i++) frame(); return performance.now(); },
 };

@@ -5,6 +5,7 @@ import { floors, exterior, site } from '../config/house.js';
 import { W } from './builder.js';
 
 const ROOF_T = 0.35;
+const slab = (...a) => slabPoly(...a);
 
 /** Planar polygon (3–4 points, plan coords [x, y, z]) as a slab: metal top, black underside + edges. */
 export function slabPoly(B, group, topMat, edgeMat, pts, t = ROOF_T) {
@@ -14,7 +15,7 @@ export function slabPoly(B, group, topMat, edgeMat, pts, t = ROOF_T) {
   const e1 = new THREE.Vector3().subVectors(P[1], P[0]).normalize();
   const e2 = new THREE.Vector3().crossVectors(n, e1).normalize();
   const Q = P.map((p) => p.clone().addScaledVector(n, -t));
-  const tris = (pp) => (pp.length === 3 ? [[0, 1, 2]] : [[0, 1, 2], [0, 2, 3]]);
+  const tris = (pp) => pp.slice(2).map((_, i) => [0, i + 1, i + 2]);
   const mk = (verts, normal, uvFn) => {
     const pos = [];
     const nor = [];
@@ -31,7 +32,11 @@ export function slabPoly(B, group, topMat, edgeMat, pts, t = ROOF_T) {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     return g;
   };
-  const planeUV = (v) => [v.clone().sub(P[0]).dot(e1), v.clone().sub(P[0]).dot(e2)];
+  // texture "up" always runs up the slope from the low edge, so shingles lap the right way on every plane
+  const low = P.reduce((a, b) => (b.y < a.y - 1e-6 ? b : a));
+  const up = n.y < 0.9999 ? new THREE.Vector3(0, 1, 0).addScaledVector(n, -n.y).normalize() : e2;
+  const across = new THREE.Vector3().crossVectors(up, n);
+  const planeUV = (v) => [v.clone().sub(low).dot(across), v.clone().sub(low).dot(up)];
   const top = [];
   for (const [a, b, c] of tris(P)) top.push(P[a], P[b], P[c]);
   B.geom(group, topMat, mk(top, n, planeUV));
@@ -52,9 +57,12 @@ function gableTriangle(B, group, mat, axis, at, a0, a1, zBase, zApex, t = 0.5) {
   // +90° turn about Y maps it onto plan y without mirroring the faces.
   const sgn = axis === 'y' ? 1 : -1;
   const shape = new THREE.Shape();
-  shape.moveTo(sgn * a0, zBase);
+  const zLow = zBase - 0.45;               // laps the wall below, which stops just under the roof
+  shape.moveTo(sgn * a0, zLow);
+  shape.lineTo(sgn * a1, zLow);
   shape.lineTo(sgn * a1, zBase);
   shape.lineTo(sgn * (a0 + a1) / 2, zApex);
+  shape.lineTo(sgn * a0, zBase);
   shape.closePath();
   const g = new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false });
   if (axis === 'y') {
@@ -140,7 +148,7 @@ export function gableRoof(B, M, r, notch = null, group = 'roof') {
   if (r.id !== 'breezeway') {
     // gable-end walls, except an end that butts into another building (the roof dies into its wall)
     const ends = [[a0, along === 'x' ? 'x0' : 'y0'], [a1, along === 'x' ? 'x1' : 'y1']];
-    for (const [end, side] of ends) if (!abuts(r.id, r, side)) gableTriangle(B, group, M.siding, along === 'x' ? 'x' : 'y', end, b0, b1, r.eave - 0.05, zr - 0.05);
+    for (const [end, side] of ends) if (!abuts(r.id, r, side)) gableTriangle(B, group, M.siding, along === 'x' ? 'x' : 'y', end, b0, b1, r.eave - 0.2, zr - 0.2);
   }
   return { a0, a1, b0, b1, zr, along };
 }
@@ -173,6 +181,19 @@ export function buildPoolHouseRoof(B, M, ph, group) {
 
 // ─── French-country manor pieces: hip roofs, cross gables, turret, chimneys ──
 
+/** Cut a plan-coordinate polygon at x = `at`, keeping the side where (x - at) * keep ≥ 0. */
+function clipX(pts, at, keep) {
+  const out = [];
+  pts.forEach((a, i) => {
+    const b = pts[(i + 1) % pts.length];
+    const da = (a[0] - at) * keep;
+    const db = (b[0] - at) * keep;
+    if (da >= 0) out.push(a);
+    if (da * db < 0) { const t = da / (da - db); out.push(a.map((v, k) => v + (b[k] - v) * t)); }
+  });
+  return out;
+}
+
 /** Hip roof over a rectangle: ridge along the long side, slopes on all four sides. */
 export function hipRoof(B, M, r, group = 'roof') {
   const s = r.pitch / 12;
@@ -182,6 +203,13 @@ export function hipRoof(B, M, r, group = 'roof') {
   const W_ = x1 - x0, D_ = y1 - y0;
   const h = Math.min(W_, D_) / 2;
   const zr = E + h * s;
+  // where the roof butts another building it stops at that wall instead of running on into the room behind it
+  const slabPoly = (b, g, top, under, pts) => {
+    let P = pts;
+    if (abuts(r.id, r, 'x0')) P = clipX(P, r.x + 0.2, 1);
+    if (abuts(r.id, r, 'x1')) P = clipX(P, r.x + r.w - 0.2, -1);
+    if (P.length > 2) slab(b, g, top, under, P);
+  };
   if (W_ >= D_) {
     const ym = (y0 + y1) / 2, ra = x0 + h, rb = x1 - h;
     slabPoly(B, group, M.roof, M.black, [[x0, y0, E], [x1, y0, E], [rb, ym, zr], [ra, ym, zr]]);

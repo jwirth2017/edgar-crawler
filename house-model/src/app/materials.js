@@ -3,6 +3,8 @@
 // `repeat = 1 / tileFeet` keeps every surface at true scale.
 import * as THREE from 'three';
 import { phases, exterior } from '../config/house.js';
+import { surface, rng } from './surfaces.js';
+import { addMacroTone, addGlassGlow, addWaves } from './shaders.js';
 
 function canvasTexture(px, py, draw, tileFtX, tileFtY = tileFtX, srgb = true) {
   const c = document.createElement('canvas');
@@ -18,202 +20,7 @@ function canvasTexture(px, py, draw, tileFtX, tileFtY = tileFtX, srgb = true) {
   return t;
 }
 
-// deterministic pseudo-random
-function rng(seed) {
-  let s = seed >>> 0;
-  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-}
-
 const tex = {
-  // white board-and-batten: 1x3 battens every 16"
-  siding: () => canvasTexture(256, 64, (g, w, h) => {
-    g.fillStyle = '#f4f2ec';
-    g.fillRect(0, 0, w, h);
-    const batten = w * (2.5 / 16);
-    const grad = g.createLinearGradient(0, 0, batten, 0);
-    grad.addColorStop(0, '#d9d6cd');
-    grad.addColorStop(0.25, '#fbfaf6');
-    grad.addColorStop(0.8, '#f1efe8');
-    grad.addColorStop(1, '#cfccc2');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, batten, h);
-  }, 16 / 12, 4),
-  // ledgestone veneer
-  stone: () => canvasTexture(512, 512, (g, w, h) => {
-    const r = rng(7);
-    g.fillStyle = '#8f8778';
-    g.fillRect(0, 0, w, h);
-    let y = 0;
-    while (y < h) {
-      const ch = 18 + r() * 34;
-      let x = -r() * 60;
-      while (x < w) {
-        const cw = 40 + r() * 110;
-        const tone = 150 + r() * 70;
-        g.fillStyle = `rgb(${tone + 18},${tone + 8},${tone - 12})`;
-        g.fillRect(x + 2, y + 2, cw - 4, ch - 4);
-        g.fillStyle = 'rgba(0,0,0,0.08)';
-        g.fillRect(x + 2, y + ch - 7, cw - 4, 5);
-        x += cw;
-      }
-      y += ch;
-    }
-  }, 6, 6),
-  // greige stucco (French-country manor walls)
-  stucco: () => canvasTexture(256, 256, (g, w, h) => {
-    const r = rng(17);
-    g.fillStyle = '#b9b2a4';
-    g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 5000; i++) {
-      const t = r();
-      g.fillStyle = t > 0.5 ? 'rgba(255,250,240,0.10)' : 'rgba(70,60,45,0.08)';
-      g.fillRect(r() * w, r() * h, 1 + r() * 3, 1 + r() * 3);
-    }
-  }, 6, 6),
-  // light gray-tan cut limestone, random ashlar
-  ashlar: () => canvasTexture(512, 512, (g, w, h) => {
-    const r = rng(9);
-    g.fillStyle = '#8d8a82';
-    g.fillRect(0, 0, w, h);
-    let y = 0;
-    while (y < h) {
-      const ch = 28 + r() * 40;
-      let x = -r() * 80;
-      while (x < w) {
-        const cw = 60 + r() * 130;
-        const t = 168 + r() * 38;
-        g.fillStyle = `rgb(${t + 6},${t + 3},${t - 6})`;
-        g.fillRect(x + 3, y + 3, cw - 6, ch - 6);
-        g.fillStyle = 'rgba(0,0,0,0.06)';
-        g.fillRect(x + 3, y + ch - 9, cw - 6, 6);
-        x += cw;
-      }
-      y += ch;
-    }
-  }, 7, 7),
-  // gray slate-look shingles: courses along the eave, staggered joints
-  slate: () => canvasTexture(256, 256, (g, w, h) => {
-    const r = rng(23);
-    g.fillStyle = '#56595e';
-    g.fillRect(0, 0, w, h);
-    const rows = 8;
-    const rh = h / rows;
-    for (let i = 0; i < rows; i++) {
-      let x = (i % 2) * 18 - 18;
-      while (x < w) {
-        const cw = 26 + r() * 22;
-        const t = 108 + r() * 34;
-        g.fillStyle = `rgb(${t - 4},${t},${t + 6})`;
-        g.fillRect(x + 1.5, i * rh + 1, cw - 3, rh - 3);
-        g.fillStyle = 'rgba(0,0,0,0.22)';
-        g.fillRect(x + 1.5, i * rh + rh - 4, cw - 3, 3);
-        x += cw;
-      }
-    }
-  }, 3, 3),
-  // black standing-seam metal: seams every 16"
-  seam: () => canvasTexture(64, 16, (g, w, h) => {
-    g.fillStyle = '#2a2c30';
-    g.fillRect(0, 0, w, h);
-    g.fillStyle = '#4a4e55';
-    g.fillRect(0, 0, 3, h);
-    g.fillStyle = '#18191b';
-    g.fillRect(3, 0, 2, h);
-  }, 16 / 12, 4),
-  cedar: () => canvasTexture(256, 64, (g, w, h) => {
-    const r = rng(3);
-    g.fillStyle = '#a8703f';
-    g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 70; i++) {
-      g.fillStyle = `rgba(${90 + r() * 40},${50 + r() * 20},20,${0.12 + r() * 0.15})`;
-      g.fillRect(0, r() * h, w, 1 + r() * 2);
-    }
-  }, 4, 1),
-  oak: () => canvasTexture(512, 512, (g, w, h) => {
-    const r = rng(11);
-    const plank = h / 8;
-    for (let i = 0; i < 8; i++) {
-      let x = -r() * w;
-      while (x < w) {
-        const len = w * (0.4 + r() * 0.5);
-        const t = 180 + r() * 30;
-        g.fillStyle = `rgb(${t + 25},${t - 5},${t - 55})`;
-        g.fillRect(x, i * plank, len, plank);
-        g.fillStyle = 'rgba(60,40,20,0.35)';
-        g.fillRect(x, i * plank, 2, plank);
-        g.fillRect(x, i * plank, len, 1.5);
-        x += len;
-      }
-    }
-  }, 5.33),
-  tile: () => canvasTexture(256, 256, (g, w, h) => {
-    g.fillStyle = '#c9c7c2';
-    g.fillRect(0, 0, w, h);
-    g.fillStyle = '#e8e6e1';
-    g.fillRect(3, 3, w / 2 - 6, h - 6);
-    g.fillRect(w / 2 + 3, 3, w / 2 - 6, h - 6);
-  }, 4, 2),
-  carpet: () => canvasTexture(128, 128, (g, w, h) => {
-    const r = rng(5);
-    g.fillStyle = '#c9bfae';
-    g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 1600; i++) {
-      g.fillStyle = `rgba(${r() > 0.5 ? 255 : 90},${r() > 0.5 ? 245 : 80},230,0.06)`;
-      g.fillRect(r() * w, r() * h, 2, 2);
-    }
-  }, 2),
-  deck: () => canvasTexture(256, 256, (g, w, h) => {
-    const r = rng(9);
-    const b = h / 12;
-    for (let i = 0; i < 12; i++) {
-      const t = 105 + r() * 25;
-      g.fillStyle = `rgb(${t + 20},${t - 10},${t - 45})`;
-      g.fillRect(0, i * b, w, b - 2);
-    }
-  }, 6),
-  // wide-plank light oak LVP: 9" x 6' planks, staggered
-  oakLVP: () => canvasTexture(512, 512, (g, w, h) => {
-    const r = rng(17);
-    const rows = 8;                      // 8 x 9" = 6 ft tile
-    const ph = h / rows;
-    for (let i = 0; i < rows; i++) {
-      let x = -((i * 0.37) % 1) * w * 0.5;
-      while (x < w) {
-        const len = w * (0.55 + r() * 0.3);
-        const t = 200 + r() * 18;
-        g.fillStyle = `rgb(${t + 18},${t - 2},${t - 38})`;
-        g.fillRect(x, i * ph, len, ph);
-        for (let k = 0; k < 6; k++) {
-          g.fillStyle = `rgba(150,110,70,${0.06 + r() * 0.08})`;
-          g.fillRect(x, i * ph + r() * ph, len, 1);
-        }
-        g.fillStyle = 'rgba(90,65,40,0.35)';
-        g.fillRect(x, i * ph, 1.5, ph);
-        x += len;
-      }
-      g.fillStyle = 'rgba(90,65,40,0.3)';
-      g.fillRect(0, i * ph, w, 1);
-    }
-  }, 6),
-  lvpGray: () => canvasTexture(512, 512, (g, w, h) => {
-    const r = rng(19);
-    const rows = 8;
-    const ph = h / rows;
-    for (let i = 0; i < rows; i++) {
-      let x = -r() * w * 0.5;
-      while (x < w) {
-        const len = w * (0.5 + r() * 0.35);
-        const t = 168 + r() * 16;
-        g.fillStyle = `rgb(${t},${t - 2},${t - 6})`;
-        g.fillRect(x, i * ph, len, ph);
-        g.fillStyle = 'rgba(60,60,60,0.3)';
-        g.fillRect(x, i * ph, 1.5, ph);
-        x += len;
-      }
-      g.fillStyle = 'rgba(60,60,60,0.25)';
-      g.fillRect(0, i * ph, w, 1);
-    }
-  }, 5),
   // slate-look tile, 12 x 24
   slate: () => canvasTexture(256, 256, (g, w, h) => {
     const r = rng(23);
@@ -299,15 +106,6 @@ const tex = {
       g.stroke();
     }
   }, 4),
-  concrete: () => canvasTexture(128, 128, (g, w, h) => {
-    const r = rng(13);
-    g.fillStyle = '#b9b6ae';
-    g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 900; i++) {
-      g.fillStyle = `rgba(0,0,0,${r() * 0.05})`;
-      g.fillRect(r() * w, r() * h, 2, 2);
-    }
-  }, 6),
 };
 
 /** Picture for the sim and theater screens (mapped once across the whole screen). */
@@ -356,23 +154,23 @@ const std = (opts) => new THREE.MeshStandardMaterial({ roughness: 0.85, metalnes
 export function makeMaterials() {
   const manor = exterior.style === 'manor';   // French-country manor: all stone, slate roof, stone terrace
   const M = {
-    siding: manor ? std({ map: texture('ashlar'), roughness: 0.95 }) : std({ map: texture('siding'), roughness: 0.75 }),
+    siding: manor ? std({ ...surface('ashlar'), roughness: 0.92 }) : std({ ...surface('siding'), roughness: 0.62 }),
     trimWhite: std({ color: '#f6f4ef', roughness: 0.7 }),
     drywall: std({ color: '#f1eee7', roughness: 0.95 }),
-    stone: std({ map: texture(manor ? 'ashlar' : 'stone'), roughness: 0.95 }),
-    roof: manor ? std({ map: texture('slate'), roughness: 0.8, metalness: 0 })
-      : std({ map: texture('seam'), roughness: 0.55, metalness: 0.25, color: '#9a9ca0' }),
+    stone: std({ ...surface(manor ? 'ashlar' : 'ledgestone'), roughness: 0.92 }),
+    roof: manor ? std({ ...surface('slateRoof'), roughness: 0.72 })
+      : std({ ...surface('seam'), roughness: 0.42, metalness: 0.35 }),
     black: std({ color: '#1b1c1e', roughness: 0.5, metalness: 0.3 }),
-    cedar: std({ map: texture('cedar'), roughness: 0.7 }),
+    cedar: std({ ...surface('cedar'), roughness: 0.7 }),
     glass: new THREE.MeshPhysicalMaterial({
-      color: '#9fb3bd', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.28,
+      color: '#8fa3ad', roughness: 0.03, metalness: 0, transparent: true, opacity: 0.28,
       emissive: '#ffb45a', emissiveIntensity: 0, depthWrite: false,
     }),
-    oak: std({ map: texture('oak'), roughness: 0.6 }),
-    tile: std({ map: texture('tile'), roughness: 0.4 }),
-    carpet: std({ map: texture('carpet'), roughness: 1 }),
-    concrete: std({ map: texture('concrete'), roughness: 0.95 }),
-    deck: manor ? std({ map: texture('tile'), color: '#d8d2c6', roughness: 0.85 }) : std({ map: texture('deck'), roughness: 0.8 }),
+    oak: std({ ...surface('oak'), roughness: 0.6 }),
+    tile: std({ ...surface('tile'), roughness: 0.4 }),
+    carpet: std({ ...surface('carpet'), roughness: 1 }),
+    concrete: std({ ...surface('concrete'), roughness: 0.95 }),
+    deck: manor ? std({ ...surface('terrace'), roughness: 0.85 }) : std({ ...surface('deck'), roughness: 0.75 }),
     rubber: std({ color: '#2f3331', roughness: 1 }),
     garageDoor: std({ color: '#2b2d30', roughness: 0.5, metalness: 0.4 }),
     water: new THREE.MeshPhysicalMaterial({
@@ -396,9 +194,7 @@ export function makeMaterials() {
     porcelain: std({ color: '#ffffff', roughness: 0.25 }),
     tv: std({ color: '#0e0f11', roughness: 0.3, metalness: 0.2 }),
     rail: std({ color: '#141516', roughness: 0.4, metalness: 0.6 }),
-    leaf: std({ color: '#5d7a3a', roughness: 1 }),
-    leafDark: std({ color: '#3f5a2e', roughness: 1 }),
-    bark: std({ color: '#5a4636', roughness: 1 }),
+    terracotta: std({ color: '#a5643f', roughness: 0.9 }),
     lantern: std({ color: '#f3e3c0', roughness: 0.4, emissive: '#ffc070', emissiveIntensity: 0 }),
     matTurf: std({ color: '#7fbf5a', roughness: 1 }),
     marker: std({ color: '#e9e4d6', roughness: 0.6 }),
@@ -408,8 +204,8 @@ export function makeMaterials() {
   };
   // finish-level materials (names used in config.finishLevels)
   Object.assign(M, {
-    oakLVP: std({ map: texture('oakLVP'), roughness: 0.55 }),
-    lvpGray: std({ map: texture('lvpGray'), roughness: 0.55 }),
+    oakLVP: std({ ...surface('oakLVP'), roughness: 0.55 }),
+    lvpGray: std({ ...surface('lvpGray'), roughness: 0.55 }),
     slateTile: std({ map: texture('slate'), roughness: 0.6 }),
     sealedConcrete: std({ map: texture('sealed'), roughness: 0.45, metalness: 0.05 }),
     stallMats: std({ map: texture('stallMats'), roughness: 0.95 }),
@@ -425,7 +221,7 @@ export function makeMaterials() {
     fiberglass: std({ color: '#fbfbf8', roughness: 0.3 }),
     acrylic: std({ color: '#ffffff', roughness: 0.2 }),
     // Phase 2 theater: dark carpet, charcoal fabric acoustic panels, dark ceiling
-    theaterCarpet: std({ map: texture('carpet'), color: '#4a4048', roughness: 1 }),
+    theaterCarpet: std({ ...surface('carpet'), color: '#4a4048', roughness: 1 }),
     acoustic: std({ color: '#2c2b31', roughness: 1 }),
     acousticCeiling: std({ color: '#1d1c21', roughness: 1 }),
     duct: std({ color: '#c9ccce', roughness: 0.45, metalness: 0.25 }),
@@ -433,6 +229,10 @@ export function makeMaterials() {
     wire: std({ color: '#e4c24a', roughness: 0.6 }),
   });
   M.navy.color.set('#2a3d60');
+  // break up tiling across big faces, and give glass and water their reflections
+  for (const m of new Set([M.stone, M.siding, M.roof, M.deck, M.concrete])) addMacroTone(m, m === M.siding && !manor ? 0.05 : 0.2);
+  addGlassGlow(M.glass);
+  addWaves(M.water);
   M.get = (name) => {
     if (!M[name]) throw new Error(`unknown material "${name}" in config`);
     return M[name];

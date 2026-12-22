@@ -108,7 +108,7 @@ export function buildLevelWalls(B, M, key) {
       const zLow = Math.min(...present.map((r) => floorZ(key, r)));
       const zRef = Math.max(...present.map((r) => floorZ(key, r)));
       let zTop;
-      if (ext) zTop = exteriorTop(key, present[0]);
+      if (ext) zTop = exteriorTop(key, present[0]) - UNDER_ROOF(key, present[0]);
       else zTop = Math.max(...present.map((r) => floorZ(key, r) + ceilingOf(key, r)));
       // main-block wall shared with the one-story wing: carry it up to the
       // upper floor and clad the wing side above the wing ceiling
@@ -154,6 +154,13 @@ export function buildLevelWalls(B, M, key) {
       }
     }
   }
+}
+
+/** Walls that carry a roof stop just under it, so their outer face never shows through the slope at the eave. */
+function UNDER_ROOF(key, room) {
+  if (key === 'basement') return 0;
+  if (key === 'main' && inRect(MAIN_BLOCK, room.x + room.w / 2, room.y + room.d / 2)) return 0;
+  return 0.4;
 }
 
 function exteriorTop(key, room) {

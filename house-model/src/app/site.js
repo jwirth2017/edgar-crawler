@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { site, phases } from '../config/house.js';
 import { grade, terrainHoles, poolHole, retainingWalls } from '../model/terrain.js';
 import { siteTexture } from './materials.js';
+import { patch, LAWN } from './shaders.js';
 import { slabPoly, buildPoolHouseRoof } from './roofs.js';
 import { registerLevel, buildLevelWalls, buildLevelFloors, buildLevelFurniture } from './house.js';
 
@@ -51,7 +52,7 @@ export function buildTerrain(M) {
   while (holes.length < 3) holes.push(new THREE.Vector4(1e6, 1e6, 1e6, 1e6));
   const poolVec = new THREE.Vector4(1e6, 1e6, 1e6, 1e6);
   holes.push(poolVec);
-  mat.onBeforeCompile = (shader) => {
+  const cutHoles = (shader) => {
     shader.uniforms.uHoles = { value: holes };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPos;')
@@ -64,12 +65,15 @@ export function buildTerrain(M) {
           if (vWorldPos.x > h.x && vWorldPos.x < h.z && vWorldPos.z > h.y && vWorldPos.z < h.w) discard;
         }`);
   };
+  mat.onBeforeCompile = cutHoles;
+  mat.customProgramCacheKey = () => 'holes';
+  paintGround(mat, false);
   // the depth pass used for shadows needs the same cut-outs
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.castShadow = true;
   mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-  mesh.customDepthMaterial.onBeforeCompile = mat.onBeforeCompile;
+  mesh.customDepthMaterial.onBeforeCompile = cutHoles;
   mesh.name = 'terrain';
   /** Switch the ground paint and the pool cut-out between phases. */
   mesh.userData.setPhase = (ph) => {
@@ -80,14 +84,92 @@ export function buildTerrain(M) {
   };
   mesh.userData.setPhase(phases.default);
 
-  // big ground disc beyond the modeled lot
-  const far = new THREE.Mesh(
-    new THREE.CircleGeometry(2400, 64).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: '#5a7f3a', roughness: 1 }),
-  );
-  far.position.set(30, -16, 0);
-  far.receiveShadow = true;
-  return [mesh, far];
+  return [mesh, farGround()];
+}
+
+/** Grass, gravel and paving detail on top of the site paint (or, beyond the lot, instead of it). */
+function paintGround(mat, far) {
+  const road = `${site.road.y.toFixed(1)}`;
+  const half = `${(site.road.width / 2).toFixed(1)}`;
+  patch(mat, far ? 'far-ground' : 'ground', (sh) => {
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', `${LAWN}\nvoid main() {`)
+      .replace('#include <map_fragment>', far ? `
+        float gd = length(vViewPosition);
+        diffuseColor.rgb = lawn(vWPos.xz, gd, 0.0);
+        { // mown lot fades into longer meadow grass
+          vec2 q = max(abs(vWPos.xz - vec2(${((SITE_EXTENT[0] + SITE_EXTENT[2]) / 2).toFixed(1)}, ${((SITE_EXTENT[1] + SITE_EXTENT[3]) / 2).toFixed(1)})) - vec2(${((SITE_EXTENT[2] - SITE_EXTENT[0]) / 2).toFixed(1)}, ${((SITE_EXTENT[3] - SITE_EXTENT[1]) / 2).toFixed(1)}), 0.0);
+          float m = smoothstep(20.0, 260.0, length(q) + fbmN(vWPos.xz * 0.02) * 90.0 - 45.0);
+          vec3 field = mix(vec3(0.115, 0.165, 0.045), vec3(0.215, 0.215, 0.085), fbmN(vWPos.xz * 0.006 + 3.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, field * (0.8 + 0.4 * fbmN(vWPos.xz * 0.08)), m * 0.8);
+          float rd = abs(vWPos.z - ${road});
+          float asph = 1.0 - smoothstep(${half} - 0.15, ${half} + 0.15, rd);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.062, 0.066, 0.069) * (0.85 + 0.3 * vNoise(vWPos.xz * 6.0)), asph);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.45, 0.09), 1.0 - smoothstep(0.35, 0.45, rd));
+        }` : `#include <map_fragment>
+        float gd = length(vViewPosition);
+        { float g = smoothstep(0.02, 0.09, diffuseColor.g - max(diffuseColor.r * 1.35, diffuseColor.b * 1.6) + 0.03);
+          float stripe = mod(floor((vWPos.x - ${SITE_EXTENT[0].toFixed(1)}) / 8.0), 2.0) * 0.09 - 0.045;
+          vec3 hard = diffuseColor.rgb * (0.9 + 0.22 * fbmN(vWPos.xz * 0.3) + (vNoise(vWPos.xz * 11.0) - 0.5) * 0.22 * exp(-gd * 0.012));
+          diffuseColor.rgb = mix(hard, lawn(vWPos.xz, gd, stripe), g); }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        { float k = 0.35 * exp(-gd * 0.02);
+          vec2 q = vWPos.xz * 5.0;
+          normal = normalize(normal + (viewMatrix * vec4(vNoise(q) - 0.5, 0.0, vNoise(q + 31.0) - 0.5, 0.0)).xyz * k); }`);
+  });
+}
+
+/** Rolling country beyond the modeled lot: meets the lot's edge, then lifts into low hills. */
+const wave = (x, y) => Math.sin(x * 0.0041 + 0.7) * Math.cos(y * 0.0036 - 0.5) + 0.55 * Math.sin((x - y) * 0.0083 + 2.1) + 0.3 * Math.sin((x * 0.7 + y) * 0.017);
+export const landscape = {
+  outside: (x, y, pad = 0) => x < SITE_EXTENT[0] - pad || y < SITE_EXTENT[1] - pad || x > SITE_EXTENT[2] + pad || y > SITE_EXTENT[3] + pad,
+  nearRoad: (y, pad) => Math.abs(y - site.road.y) < pad,
+  height(x, y) {
+    const [x0, y0, x1, y1] = SITE_EXTENT;
+    const cx = Math.min(x1, Math.max(x0, x));
+    const cy = Math.min(y1, Math.max(y0, y));
+    const base = grade(cx, cy);
+    const d = Math.hypot(x - cx, y - cy);
+    const s = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+    const off = s(20, 420, Math.abs(y - site.road.y));      // the road stays level
+    const rise = s(60, 1500, d);
+    const level = base + (-4 - base) * s(0, 500, d) * off;
+    return level + rise * off * (26 + 34 * wave(x, y)) + 60 * s(1300, 2400, d) * off;
+  },
+};
+function farGround() {
+  const [x0, y0, x1, y1] = SITE_EXTENT;
+  const axis = (a, b) => {
+    const v = [];
+    for (let t = a; t <= b + 1e-6; t += 10) v.push(t);
+    for (let d = 12, t = b + 12; t < 3200; d *= 1.09, t += d) v.push(t);
+    for (let d = 12, t = a - 12; t > -3200; d *= 1.09, t -= d) v.unshift(t);
+    return v;
+  };
+  const xs = axis(x0, x1);
+  const ys = axis(y0, y1);
+  const pos = [];
+  const idx = [];
+  for (const y of ys) for (const x of xs) {
+    const inside = x > x0 && x < x1 && y > y0 && y < y1;
+    pos.push(x, inside ? -40 : landscape.height(x, y), y);
+  }
+  for (let j = 0; j < ys.length - 1; j++) for (let i = 0; i < xs.length - 1; i++) {
+    if (xs[i] >= x0 && xs[i + 1] <= x1 && ys[j] >= y0 && ys[j + 1] <= y1) continue;
+    const a = j * xs.length + i;
+    const c = a + xs.length;
+    idx.push(a, c, a + 1, a + 1, c, c + 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ roughness: 1 });
+  paintGround(mat, true);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  mesh.name = 'countryside';
+  return mesh;
 }
 
 export function buildPoolAndYard(B, M, lanterns) {
@@ -98,7 +180,6 @@ export function buildPoolAndYard(B, M, lanterns) {
   poolHouse(B, M, lanterns);
   B.phase = null;
   retainingWall(B, M);
-  trees(B, M);
 }
 
 /** Phase 1: small capped posts marking the utility stub-outs for Phase 2. */
@@ -281,40 +362,6 @@ function patioWall(B, M) {
     const top = site.terrain.walkoutGrade + h + 0.25;
     B.box('site', M.stone, w.x - 1.2, w.x, y, y1, low, top, { collide: true });
     B.box('site', M.trimWhite, w.x - 1.35, w.x + 0.15, y, y1, top, top + 0.2);
-  }
-}
-
-function trees(B, M) {
-  let s = 99;
-  const r = () => ((s = (s * 1103515245 + 12345) >>> 0) / 4294967296);
-  // trees stay along the lot edges so the house, yard and street views stay open
-  const edge = (x, y) => x < -95 || x > 125 || y < -125 || y > 176;
-  const accents = [[-98, -30], [-74, 78], [96, -20], [104, 18], [92, 46], [-66, -70], [100, -92]];
-  let placed = 0;
-  for (let tries = 0; tries < 1200 && placed < 75; tries++) {
-    let x = -150 + r() * 360;
-    let y = -200 + r() * 390;
-    if (placed < accents.length) [x, y] = accents[placed];
-    else if (!edge(x, y) || (y > 140 && y < 172)) continue;
-    placed++;
-    const z = grade(x, y);
-    const evergreen = r() < 0.35;
-    const size = 0.7 + r() * 0.6;
-    if (evergreen) {
-      B.geom('site', M.bark, new THREE.CylinderGeometry(0.4, 0.6, 6 * size, 6).translate(x, z + 3 * size, y));
-      for (let k = 0; k < 3; k++) {
-        const rad = (7 - k * 1.8) * size;
-        const cone = new THREE.ConeGeometry(rad, 10 * size, 8).translate(x, z + (5 + k * 6) * size + 4, y);
-        B.geom('site', M.leafDark, cone);
-      }
-    } else {
-      B.geom('site', M.bark, new THREE.CylinderGeometry(0.6, 0.9, 12 * size, 7).translate(x, z + 6 * size, y));
-      for (let k = 0; k < 4; k++) {
-        const rad = (6 + r() * 4) * size;
-        const blob = new THREE.IcosahedronGeometry(rad, 1).translate(x + (r() - 0.5) * 8 * size, z + (14 + r() * 8) * size, y + (r() - 0.5) * 8 * size);
-        B.geom('site', r() < 0.5 ? M.leaf : M.leafDark, blob);
-      }
-    }
   }
 }
 
