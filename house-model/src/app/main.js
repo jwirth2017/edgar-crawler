@@ -453,7 +453,7 @@ window.__house = {
   // draw a finished still of `n` exposures (for automated checks)
   develop(n = 96) { photo.reset(); for (let i = 0; i < n; i++) post.develop(true); return photo.n; },
   more: () => post.develop(true),
-  info: () => ({ level: post.level, ...daylight, exposure: renderer.toneMappingExposure, sky: sky.light.toArray(), sun: sunLight.color.toArray(), tris: renderer.info.render.triangles }),
+  info: () => ({ level: post.level, exposures: photo.n, ...daylight, exposure: renderer.toneMappingExposure, sky: sky.light.toArray(), sun: sunLight.color.toArray(), tris: renderer.info.render.triangles }),
   walker, setMode, goPreset, setPhase, post, colliders: B.colliders.length, surfaces: B.surfaces.length, camera, controls,
   // advance animations instantly and draw one frame (for automated checks)
   render(steps = 1) { if (anim) anim.ms = 1; for (let i = 0; i < steps; i++) frame(); return performance.now(); },
