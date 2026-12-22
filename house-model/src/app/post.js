@@ -34,15 +34,13 @@ const finish = () => new FullScreenQuad(new THREE.ShaderMaterial({
 
 export function createPost(renderer, scene, camera, { touch }) {
   const maxRatio = Math.min(devicePixelRatio, touch ? 1.5 : 2);
-  // best → lightest; phones start without the extra passes
-  const levels = [
-    { full: true, ratio: maxRatio },
-    { full: true, ratio: Math.min(maxRatio, 1) },
-    { full: false, ratio: Math.min(maxRatio, 1.5) },
-    { full: false, ratio: Math.min(maxRatio, 1) },
-  ];
+  // Live view, best → lightest. The canvas and the still keep full sharpness whatever the live view drops to.
+  const levels = touch
+    ? [{ ratio: maxRatio }, { ratio: 1 }]
+    : [{ ratio: Math.min(maxRatio, 1.5), ao: true, bloom: true }, { ratio: 1, ao: true, bloom: true }, { ratio: 1, bloom: true }, { ratio: 0.8 }, { ratio: 0.6 }];
   const floatOK = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
-  let level = touch || !floatOK ? 2 : 0;
+  const canPrint = !touch && floatOK;
+  let level = 0;
   let P = null;
   let photo = null;
   const copy = new FullScreenQuad(new THREE.ShaderMaterial({ uniforms: { t: { value: null } }, depthTest: false, depthWrite: false,
@@ -67,33 +65,35 @@ export function createPost(renderer, scene, camera, { touch }) {
     const live = ping.clone();
     return { main, ping, live, ao, bloom, output: finish() };
   }
-  function dispose() {
-    if (!P) return;
-    P.main.depthTexture.dispose();
-    for (const k of Object.values(P)) k.dispose();
-    P = null;
-  }
-
-  function resize() {
-    const L = levels[level];
-    renderer.setPixelRatio(L.ratio);
-    renderer.setSize(innerWidth, innerHeight);
-    if (!L.full) { dispose(); return; }
-    P ||= build();
-    const w = Math.round(innerWidth * L.ratio);
-    const h = Math.round(innerHeight * L.ratio);
+  /** Sharpness of the finished picture: the screen's own, up to about 4 megapixels. */
+  const printRatio = () => Math.min(maxRatio, Math.sqrt(4.2e6 / (innerWidth * innerHeight)));
+  function sizeLive() {
+    const r = Math.min(levels[level].ratio, printRatio());
+    const w = Math.round(innerWidth * r);
+    const h = Math.round(innerHeight * r);
     P.main.setSize(w, h);
-    P.ping.setSize(w, h);
     P.live.setSize(w, h);
+    const half = r > 1.4 ? 2 : 1;             // on dense screens half size is still one sample per CSS pixel
+    P.ao.setSize(Math.ceil(w / half), Math.ceil(h / half));
+  }
+  function resize() {
+    if (!canPrint) { renderer.setPixelRatio(levels[level].ratio); renderer.setSize(innerWidth, innerHeight); return; }
+    const r = printRatio();
+    renderer.setPixelRatio(r);
+    renderer.setSize(innerWidth, innerHeight);
+    P ||= build();
+    const w = Math.round(innerWidth * r);
+    const h = Math.round(innerHeight * r);
+    P.ping.setSize(w, h);
     photo?.setSize(w, h);
     P.output.material.uniforms.uAspect.value = w / h;
-    const half = L.ratio > 1.4 ? 2 : 1;       // on dense screens half size is still one sample per CSS pixel
-    P.ao.setSize(Math.ceil(w / half), Math.ceil(h / half));
-    P.bloom.setSize(w, h);
+    P.bloom.setSize(innerWidth, innerHeight);
+    sizeLive();
   }
   resize();
 
   let slow = 0;
+  let long = 0;
   let seen = 0;
   return {
     get level() { return level; },
@@ -102,15 +102,17 @@ export function createPost(renderer, scene, camera, { touch }) {
       if (!P) { renderer.setRenderTarget(null); renderer.render(scene, camera); return; }
       renderer.setRenderTarget(P.main);
       renderer.render(scene, camera);
-      P.ao.render(renderer, P.live, P.main);
-      P.bloom.render(renderer, null, P.live, 0, false);
+      const L = levels[level];
+      if (L.ao) P.ao.render(renderer, P.live, P.main);
+      else { copy.material.uniforms.t.value = P.main.texture; renderer.setRenderTarget(P.live); copy.render(renderer); }
+      if (L.bloom) P.bloom.render(renderer, null, P.live, 0, false);
       show(P.live.texture, null, 0);
     },
     set photo(p) { photo = p; resize(); },
     get canDevelop() { return !!P; },
     /** Add one exposure to the still picture and show it, fading over from the live view. */
-    develop(only = false) {
-      photo.step();
+    develop(only = false, times = 1) {
+      for (let i = 0; i < times; i++) photo.step();
       copy.material.uniforms.t.value = photo.texture;
       renderer.setRenderTarget(P.ping);
       copy.render(renderer);
@@ -121,14 +123,19 @@ export function createPost(renderer, scene, camera, { touch }) {
       const t = only ? 1 : Math.min(1, photo.n / 28);
       show(P.live.texture, P.ping.texture, t * t);
     },
-    /** Feed frame times (s); after a sustained slow spell drop one level. */
+    get levels() { return levels.length; },
+    get size() { return P ? [P.main.width, P.main.height, P.ping.width, P.ping.height] : null; },
+    /** Feed frame times (s); after half a second below about 47 a second, drop one level. */
     watch(dt) {
-      if (dt > 0.5 || document.hidden) { slow = seen = 0; return; }
+      // one long frame is a hitch or a tab switch and says nothing about speed; several in a row do
+      long = dt > 0.25 ? long + 1 : 0;
+      if (document.hidden || dt > 5 || long === 1) { slow = 0; seen = 0; return; }
       seen++;
+      if (seen <= 0) return;
       slow += dt;
-      if (seen < 60) return;
-      if (slow / seen > 0.036 && level < levels.length - 1) { level++; resize(); }
-      slow = seen = 0;
+      if (slow < 0.5 || (seen < 12 && slow < 1.5)) return;
+      if (slow / seen > 0.0212 && level < levels.length - 1) { level++; if (P) sizeLive(); else resize(); seen = -4; } else seen = 0;
+      slow = 0;
     },
   };
 }

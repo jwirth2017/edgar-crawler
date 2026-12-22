@@ -55,10 +55,38 @@ export function createPhoto({ renderer, scene, camera, sun, sky, hemi, ambient, 
   }));
 
   let n = 0;
+  let fence = null;
+  let began = 0;
+  let batch = 1;
   const S = {
     get n() { return n; },
     get texture() { return A.texture; },
-    reset() { n = 0; },
+    reset() { n = 0; fence = null; },
+    /** Has the graphics card finished the last batch? Keeps the page responsive and sizes the next batch. */
+    ready() {
+      if (!fence) return true;
+      const gl = renderer.getContext();
+      if (gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED) return false;
+      gl.deleteSync(fence);
+      fence = null;
+      // aim for batches of roughly 20-50 ms: quick to finish, and still quick to answer the mouse
+      const ms = performance.now() - began;
+      if (ms < 26) batch = Math.min(8, batch + 1); else if (ms > 55) batch = Math.max(1, Math.floor(batch / 2));
+      return true;
+    },
+    get batch() { return batch; },
+    begin() { began = performance.now(); },
+    mark() { const gl = renderer.getContext(); fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); },
+    /** Prepare the still's shaders in the background so the first picture does not stall. */
+    warm() {
+      const was = renderer.getRenderTarget();
+      renderer.setRenderTarget(frame);
+      lit(true);
+      const done = renderer.compileAsync(scene, camera);
+      lit(false);
+      renderer.setRenderTarget(was);
+      return done;
+    },
     setSize(w, h) { A.setSize(w, h); B.setSize(w, h); frame.setSize(w, h); n = 0; },
     /** One more exposure, folded into the average (the sub-pixel shifts do the edge smoothing). */
     step() {

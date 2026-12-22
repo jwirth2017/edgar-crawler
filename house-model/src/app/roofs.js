@@ -1,5 +1,6 @@
 // Roofs: gable, cross gable, shed (porch) and hip (deck cover), as thin metal
 // slabs with seam-aligned UVs, plus gable-end siding and cedar timbers.
+import { gableWindow } from './options.js';
 import * as THREE from 'three';
 import { floors, exterior, site } from '../config/house.js';
 import { W } from './builder.js';
@@ -351,7 +352,7 @@ export function crossGable(B, M, r, group = 'roof') {
   const mat = r.face === 'stone' ? M.stone : M.siding;
   const zBase = r.project ? r.eave - 1.2 : r.eave - 0.05;
   // the gable window is a real opening with a shallow lit attic room behind it
-  const w0 = r.window;
+  const w0 = gableWindow(r);
   let hole = null;
   if (w0 && r.face === 'stone' && group === 'roof') {
     const cx = w0.cx ?? xm;
@@ -368,6 +369,7 @@ export function crossGable(B, M, r, group = 'roof') {
   }
   gableTriangle(B, group, mat, 'y', face + dir * 0.1, x0, x1, zBase, zr - 0.05, 0.6, hole);
   if (hole) B.box(group, M.limestone, (w0.cx ?? xm) - w0.w / 2 - 0.3, (w0.cx ?? xm) + w0.w / 2 + 0.3, Math.min(face, face + dir * 0.6), Math.max(face, face + dir * 0.6), w0.z0 - 0.35, w0.z0);
+  if (hole && w0.lintel) B.box(group, M.limestone, xm - w0.w / 2 - 0.3, xm + w0.w / 2 + 0.3, Math.min(face, face + dir * 0.6), Math.max(face, face + dir * 0.6), w0.z1, w0.z1 + 0.4);
   // trim board under the rakes
   if (r.project) {
     // portico: stone piers at the outer corners, beam, and a coffered ceiling
@@ -376,9 +378,9 @@ export function crossGable(B, M, r, group = 'roof') {
     B.box(group, M.stone, x0, x1, Math.min(face, face - dir * 1.6), Math.max(face, face - dir * 1.6), r.eave - 2.2, r.eave - 1.2);
     B.box(group, M.trimWhite, x0, x1, Math.min(r.wallY, face), Math.max(r.wallY, face), r.eave - 1.3, r.eave - 1.2);
   }
-  if (r.window) {
-    const w = r.window;
-    if (w.arch) archWindow(B, M, group, face - dir * (hole ? 0.3 : 0), w.cx ?? xm, w.w, w.z0, w.z1, dir);
+  if (w0) {
+    const w = w0;
+    if (w.arch && !w.fine) archWindow(B, M, group, face - dir * (hole ? 0.3 : 0), w.cx ?? xm, w.w, w.z0, w.z1, dir);
     else {
       const t = hole ? [face - dir * 0.05, face + dir * 0.12] : [face + dir * 0.25, face + dir * 0.42];
       if (group === 'roof') { rakedWindow(B, M, group, w, xm, zr, s, t); return; }
@@ -393,7 +395,7 @@ export function crossGable(B, M, r, group = 'roof') {
   }
 }
 
-const rakeTop = (w, x, xm, zr, s) => Math.min(w.z1, zr - Math.abs(x - xm) * s - 0.75);
+const rakeTop = (w, x, xm, zr, s) => (w.arch ? w.z1 - w.w / 2 + Math.sqrt(Math.max(0, (w.w / 2) ** 2 - (x - (w.cx ?? xm)) ** 2)) : Math.min(w.z1, zr - Math.abs(x - xm) * s - 0.75));
 
 /** Square gable window whose top corners are trimmed to the roof line where the opening is wider than the gable. */
 function rakedWindow(B, M, group, w, xm, zr, s, [t0, t1]) {
@@ -403,7 +405,7 @@ function rakedWindow(B, M, group, w, xm, zr, s, [t0, t1]) {
   const y0 = Math.min(t0, t1);
   const y1 = Math.max(t0, t1);
   const outline = [[cx - half, w.z0], [cx + half, w.z0]];
-  for (let i = 0; i <= 28; i++) { const x = cx + half - (2 * half * i) / 28; outline.push([x, top(x)]); }
+  for (let i = 0; i <= 28; i++) { const x = cx + half * Math.cos((Math.PI * i) / 28); outline.push([x, top(x)]); }
   const shape = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, z)));
   const g = new THREE.ExtrudeGeometry(shape, { depth: 0.05, bevelEnabled: false });
   g.translate(0, 0, y0 + 0.05);
@@ -418,7 +420,7 @@ function rakedWindow(B, M, group, w, xm, zr, s, [t0, t1]) {
   const n = Math.max(2, Math.round(w.w / 1.75));
   for (let i = 1; i < n; i++) { const x = cx - half + (2 * half * i) / n; bar([x, w.z0], [x, top(x)], i * 2 === n ? 0.16 : 0.08); }
   for (let z = w.z0 + 1.7; z < w.z1 - 0.5; z += 1.7) {
-    const reach = Math.min(half, (zr - 0.75 - z) / s);
+    const reach = w.arch ? Math.sqrt(Math.max(0, half ** 2 - Math.max(0, z - w.z1 + half) ** 2)) : Math.min(half, (zr - 0.75 - z) / s);
     if (reach > 0.3) bar([Math.max(cx - half, xm - reach), z], [Math.min(cx + half, xm + reach), z], 0.08);
   }
 }

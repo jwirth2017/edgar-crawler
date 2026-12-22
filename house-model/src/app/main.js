@@ -22,6 +22,7 @@ import { buildGarage } from './garage.js';
 import { mountEstimate } from './estimatePanel.js';
 import { houseId, exterior } from '../config/house.js';
 import { editsKey } from '../model/edits.js';
+import { mountSpeed } from './speed.js';
 import { mountHouseSwitch, showHouseName } from '../houseSwitch.js';
 
 showHouseName('3D model');
@@ -98,7 +99,8 @@ if (photos) {
   paving.map.value = photos.drive;
   paving.on.value = 1;
 }
-for (const m of buildTrees({ touch: TOUCH, nature })) groups.site.add(m);
+const trees = buildTrees({ touch: TOUCH, nature, renderer });
+groups.site.add(trees);
 buildGarage(M, groups, { colliders: B.colliders, surfaces: B.surfaces });
 
 // nothing in the model moves on its own, so shadows are redrawn only when the sun or what's shown changes
@@ -349,7 +351,7 @@ updateSun();
 // sandboxed frame): long-press on a phone, or right-click → Save on desktop.
 const shotView = document.getElementById('shotView');
 document.getElementById('shot').addEventListener('click', () => {
-  if (photo.n > 0) post.develop(); else post.render();
+  if (photo.n > 0) post.develop(photo.n >= GOOD); else post.render();
   document.getElementById('shotImg').src = renderer.domElement.toDataURL('image/png');
   document.getElementById('shotHint').textContent = TOUCH
     ? 'Press and hold the image to save it to Photos.'
@@ -368,6 +370,9 @@ addEventListener('resize', () => {
 
 // ?static=1 renders only on request (used by automated screenshots on machines without a GPU)
 const STATIC = new URLSearchParams(location.search).has('static');
+/** Exposures in a picture that already looks good, and in a finished one. */
+const GOOD = 64;
+const FINISHED = 240;
 let lastView = '';
 let stillFor = 0;
 let settled = false;
@@ -380,6 +385,11 @@ function indoors() {
   return boxes.some((r) => x > r.x && x < r.x + r.w && z > r.y && z < r.y + r.d) ? 1 : 0;
 }
 
+const PREVIEW = import.meta.env.VITE_PREVIEW === '1';
+const speed = !TOUCH && (PREVIEW || new URLSearchParams(location.search).has('speed'))
+  ? mountSpeed({ renderer, post, GOOD, FINISHED, spin: (a) => { controls.autoRotate = a; controls.autoRotateSpeed = 6; if (!a) { controls.enableDamping = false; controls.update(); controls.enableDamping = true; } }, home: () => { setMode('exterior', { fly: false }); anim = null; camera.position.copy(HOME_EYE); controls.target.copy(HOME_TARGET); } }) : null;
+if (PREVIEW) document.title = `PREVIEW · ${document.title}`;
+if (!STATIC && post.canDevelop) photo.warm();
 const clock = new THREE.Clock();
 function frame() {
   const dt = clock.getDelta();
@@ -401,14 +411,18 @@ function frame() {
   const now = [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements, sceneVersion].map((v) => v.toFixed(4)).join();
   if (now !== lastView) { lastView = now; stillFor = 0; photo.reset(); settled = false; } else stillFor += dt;
   if (!settled && (STATIC || stillFor > 0.35)) { settled = true; lawn.visible = mode === 'exterior' || mode === 'walk'; if (lawn.visible) lawn.userData.grow(camera); }
-  if (!STATIC && stillFor > 0.5 && post.canDevelop) {
-    if (photo.n < 240) post.develop();
+  const printing = !STATIC && stillFor > 0.5 && post.canDevelop;
+  trees.userData.update(camera, printing);
+  lawn.userData.thin(!printing && !STATIC && stillFor < 0.35);
+  if (printing) {
+    if (photo.n < FINISHED && photo.ready()) { photo.begin(); post.develop(false, Math.min(photo.batch, FINISHED - photo.n)); photo.mark(); }
   } else {
     waterTime.value += dt;
     post.render();
-    if (!STATIC) post.watch(dt);
+    if (!STATIC && stillFor < 0.3) post.watch(dt);
   }
   labelRenderer.render(scene, camera);
+  speed?.tick(dt, { moving: stillFor < 0.3, exposures: photo.n });
   if (!STATIC) requestAnimationFrame(frame);
 }
 camera.position.copy(HOME_EYE);
@@ -451,7 +465,7 @@ if (kept) {
 }
 window.__house = {
   // draw a finished still of `n` exposures (for automated checks)
-  develop(n = 96) { photo.reset(); for (let i = 0; i < n; i++) post.develop(true); return photo.n; },
+  develop(n = 96) { trees.userData.update(camera, true); photo.reset(); for (let i = 0; i < n; i++) post.develop(true); return photo.n; },
   more: () => post.develop(true),
   info: () => ({ level: post.level, exposures: photo.n, ...daylight, exposure: renderer.toneMappingExposure, sky: sky.light.toArray(), sun: sunLight.color.toArray(), tris: renderer.info.render.triangles }),
   walker, setMode, goPreset, setPhase, post, colliders: B.colliders.length, surfaces: B.surfaces.length, camera, controls,

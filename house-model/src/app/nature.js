@@ -1,5 +1,6 @@
 // Loads the baked tree shapes and leaf / bark photographs in public/nature
 // (see tools/bake-trees.cjs). If anything fails to load, trees.js draws its own.
+import { stoneLook } from './options.js';
 import * as THREE from 'three';
 
 const at = (f) => new URL(`nature/${f}`, document.baseURI).href;
@@ -60,7 +61,7 @@ export async function loadPhotos() {
   try {
     const f = (n, srgb) => image(`../photo/${n}`, srgb);
     const [stone, stoneN, slate, slateN, drive, driveN, sky] = await Promise.all([
-      f('stone.webp'), f('stone-n.webp', false), f('slate.webp'), f('slate-n.webp', false), f('drive.webp'), f('drive-n.webp', false), f('sky-golden.webp', false)]);
+      f(stoneLook === 'cool' ? 'stone-cool.webp' : 'stone.webp'), f('stone-n.webp', false), f('slate.webp'), f('slate-n.webp', false), f('drive.webp'), f('drive-n.webp', false), f('sky-golden.webp', false)]);
     const scale = (ft, ...ts) => ts.forEach((t) => { t.repeat.set(1 / ft, 1 / ft); t.anisotropy = 16; });
     scale(20, stone, stoneN);
     scale(21, slate, slateN);
@@ -84,7 +85,7 @@ export async function loadNature() {
   try {
     const [oakA, oakB, ashA, oakFar, oak, ash, pine, bark, barkN] = await Promise.all([
       shape('oak-a'), shape('oak-b'), shape('ash-a'), shape('oak-far'),
-      image('oak.webp'), image('ash.webp'), image('pine.webp'), image('bark-color.jpg'), image('bark-normal.jpg', false),
+      image('oak.webp'), image('ash.webp'), image('cedar.webp'), image('bark-color.jpg'), image('bark-normal.jpg', false),
     ]);
     return { oakA, oakB, ashA, oakFar, oak, ash, pine, bark, barkN };
   } catch (e) {

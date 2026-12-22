@@ -130,7 +130,7 @@ function spruce(seed, tiers, per, wide = 1) {
 }
 
 /** Eastern red cedar, the native Missouri evergreen: dense, upright, foliage nearly to the ground. About 27 ft tall. */
-function redCedar(seed, count) {
+function redCedar(seed, count, big = 1) {
   const r = rng(seed);
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const list = [];
@@ -146,13 +146,100 @@ function redCedar(seed, count) {
     const o = V(out.x * R, 0.9 + t * 26, out.z * R);
     const grow = out.clone().multiplyScalar(0.55).add(V((r() - 0.5) * 0.7, 0.85, (r() - 0.5) * 0.7)).normalize();
     const side = V(r() - 0.5, r() - 0.5, r() - 0.5).cross(grow).normalize();
-    const s = 0.75 + r() * 0.5;
+    const s = (0.75 + r() * 0.5) * big;
     list.push({ o, u: side.multiplyScalar(s * 0.8), v: grow.multiplyScalar(s), n: out.clone().add(V(0, 0.45, 0)).normalize() });
   }
   return { wood: limb(V(0, -1.5, 0), V(0, 25, 0), 0.5, 0.06, 6), crown: cards(list) };
 }
 
-export function buildTrees({ touch, nature }) {
+/** Same crown with a fraction of the leaf cards, each drawn larger. */
+function thinCrown(g, keep, grow) {
+  const P = g.attributes.position;
+  const step = g.index ? 4 : 6;                // corners per card
+  const pick = ['position', 'normal', 'uv'].map((n) => ({ n, a: g.attributes[n], out: [] }));
+  const idx = [];
+  let made = 0;
+  for (let q = 0; q * step < P.count; q++) {
+    if (Math.floor(q * keep) === Math.floor((q - 1) * keep)) continue;
+    const c = new THREE.Vector3();
+    const v = new THREE.Vector3();
+    for (let i = 0; i < step; i++) c.add(v.fromBufferAttribute(P, q * step + i));
+    c.divideScalar(step);
+    for (let i = 0; i < step; i++) {
+      const j = q * step + i;
+      v.fromBufferAttribute(P, j).sub(c).multiplyScalar(grow).add(c);
+      pick[0].out.push(v.x, v.y, v.z);
+      pick[1].out.push(pick[1].a.getX(j), pick[1].a.getY(j), pick[1].a.getZ(j));
+      pick[2].out.push(pick[2].a.getX(j), pick[2].a.getY(j));
+    }
+    if (g.index) for (let i = 0; i < 6; i++) idx.push(g.index.getX(q * 6 + i) - q * 4 + made * 4);
+    made++;
+  }
+  const o = new THREE.BufferGeometry();
+  for (const { n, out } of pick) o.setAttribute(n, new THREE.Float32BufferAttribute(out, n === 'uv' ? 2 : 3));
+  if (g.index) o.setIndex(idx);
+  return o;
+}
+
+/** Trunk and main limbs only: drops twigs too thin to notice while moving. */
+function thinWood(g, height) {
+  if (!g.index) return g;
+  const P = g.attributes.position;
+  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const min = height * 0.0042;
+  const idx = [];
+  for (let i = 0; i < g.index.count; i += 3) {
+    const t = [g.index.getX(i), g.index.getX(i + 1), g.index.getX(i + 2)];
+    a.fromBufferAttribute(P, t[0]); b.fromBufferAttribute(P, t[1]); c.fromBufferAttribute(P, t[2]);
+    if (Math.min(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)) > min) idx.push(...t);
+  }
+  const o = new THREE.BufferGeometry();
+  for (const n of ['position', 'normal', 'uv']) o.setAttribute(n, g.attributes[n]);
+  o.setIndex(idx);
+  return o;
+}
+
+/** A picture of the whole tree on two crossed cards, for the distance. */
+function pictureOf(renderer, spec, mats) {
+  const g = spec.full;
+  g.crown.computeBoundingBox();
+  const bb = g.crown.boundingBox;
+  const r = Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z);
+  const h = bb.max.y;
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight('#ffffff', '#6f6f6f', 2.6));
+  const sun = new THREE.DirectionalLight('#ffffff', 1.2);
+  sun.position.set(0.5, 1, 0.8);
+  scene.add(sun);
+  for (const [geo, m] of [[g.wood, mats.bark], [g.crown, mats[spec.mat]]]) {
+    scene.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: m.map, color: m === mats.bark ? '#b9a78c' : '#ffffff', side: THREE.DoubleSide, alphaTest: m === mats.bark ? 0 : 0.42 })));
+  }
+  const cam = new THREE.OrthographicCamera(-r, r, h, 0, 0.1, 10 * h);
+  cam.position.set(0, 0, 4 * h);
+  const rt = new THREE.WebGLRenderTarget(256, 320, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, samples: 4 });
+  const [was, cc, ca] = [renderer.getRenderTarget(), renderer.getClearColor(new THREE.Color()), renderer.getClearAlpha()];
+  renderer.setRenderTarget(rt);
+  renderer.setClearColor(new THREE.Color(0.17, 0.26, 0.07), 0);
+  renderer.clear();
+  renderer.render(scene, cam);
+  renderer.setRenderTarget(was);
+  renderer.setClearColor(cc, ca);
+  const quad = (x, z) => ({ o: new THREE.Vector3(0, h / 2, 0), u: new THREE.Vector3(x * r, 0, z * r), v: new THREE.Vector3(0, h / 2, 0), n: new THREE.Vector3(0, 1, 0) });
+  const geo = cards([quad(1, 0), quad(0, 1)]);
+  const [P, N] = [geo.attributes.position, geo.attributes.normal];
+  for (let i = 0; i < P.count; i++) {
+    const n = new THREE.Vector3(P.getX(i) / r, 0.35 + 0.6 * (P.getY(i) / h), P.getZ(i) / r).normalize();
+    N.setXYZ(i, n.x, n.y, n.z);
+  }
+  return { geo, map: rt.texture };
+}
+
+/**
+ * Every tree, in three weights: full, light, and a picture. While you move,
+ * near trees use the light version and far ones the picture; the still photo
+ * uses the full ones. Trees outside the view are skipped.
+ */
+export function buildTrees({ touch, nature, renderer }) {
   const mats = {};
   const leafMat = (kind) => {
     const m = new THREE.MeshStandardMaterial({ map: typeof kind === 'string' ? sprite(kind) : kind, roughness: 0.75, side: THREE.DoubleSide, alphaTest: 0.42 });
@@ -177,49 +264,26 @@ export function buildTrees({ touch, nature }) {
   mats.bark = N ? new THREE.MeshStandardMaterial({ map: N.bark, normalMap: N.barkN, roughness: 1 })
     : new THREE.MeshStandardMaterial({ color: '#5f5144', roughness: 1 });
 
-  const k = touch ? 0.55 : 1;
-  // photographed oaks and ash, sized so a mature one stands about 55 ft; drawn ones if the files did not load
-  const real = (g, tall, mat) => ({ ...g, k: tall / g.height, mat });
-  const near = {
-    leaf: N ? [real(N.oakA, 54, 'leaf'), real(N.oakB, 46, 'leaf'), real(N.ashA, 50, 'ash')] : [31, 47, 73].map((s) => broadleaf(s, 430 * k, 1.75 / Math.sqrt(k), 6)),
-    spruce: N ? [redCedar(11, 2600), redCedar(29, 2300)] : [11, 29].map((s) => spruce(s, Math.round(17 * Math.sqrt(k)), Math.round(11 * Math.sqrt(k)), 1 / Math.sqrt(k))),
+  const K = touch ? 0.55 : 1;
+  const specs = [];
+  const add = (full, mat, k = 1, twigs = 0.22, light = null) => {
+    full.crown.computeBoundingBox();
+    const height = full.crown.boundingBox.max.y;
+    specs.push({ full, mat, k, height: height * k, light: light || { wood: thinWood(full.wood, height), crown: thinCrown(full.crown, twigs, 1.95) } });
+    return specs.length - 1;
   };
-  const far = { leaf: N ? [real(N.oakFar, 34, 'leaf')] : [broadleaf(91, 85, 3.4, 0)], spruce: [N ? redCedar(92, 420) : spruce(92, 8, 6, 1.5)] };
-
-  const out = [];
-  const plant = (kinds, items, shadow) => {
-    const bins = new Map();
-    items.forEach((t, i) => {
-      const kind = t.evergreen ? 'spruce' : 'leaf';
-      const key = `${kind}${i % kinds[kind].length}`;
-      if (!bins.has(key)) bins.set(key, { kind, g: kinds[kind][i % kinds[kind].length], list: [] });
-      bins.get(key).list.push(t);
-    });
-    const m4 = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const up = new THREE.Vector3(0, 1, 0);
-    const col = new THREE.Color();
-    for (const { kind, g, list } of bins.values()) {
-      for (const part of ['wood', 'crown']) {
-        const mesh = new THREE.InstancedMesh(g[part], part === 'wood' ? mats.bark : mats[g.mat || kind], list.length);
-        list.forEach((t, i) => {
-          m4.compose(new THREE.Vector3(t.x, t.z, t.y), q.setFromAxisAngle(up, t.turn), new THREE.Vector3(t.s * t.fat, t.s, t.s * t.fat).multiplyScalar(g.k || 1));
-          mesh.setMatrixAt(i, m4);
-          if (part === 'crown') {
-            if (g.mat) col.setRGB(0.66 + t.tone * 0.12, 0.66 + t.tone * 0.12, 0.27 + t.tone * 0.08);
-            else if (kind === 'leaf') col.setRGB(0.2 + t.tone * 0.1, 0.27 + t.tone * 0.07, 0.125 + t.tone * 0.035);
-            else if (N) col.setRGB(0.42 + t.tone * 0.12, 0.5 + t.tone * 0.1, 0.4 + t.tone * 0.1);
-            else col.setRGB(0.15 + t.tone * 0.05, 0.25 + t.tone * 0.07, 0.16 + t.tone * 0.05);
-            mesh.setColorAt(i, col);
-          }
-        });
-        mesh.castShadow = shadow;
-        mesh.receiveShadow = shadow;
-        mesh.computeBoundingSphere();
-        out.push(mesh);
-      }
-    }
-  };
+  // oaks and ash, sized so a mature one stands about 55 ft; simpler drawn trees if the files did not load
+  const lotLeaf = N ? [[N.oakA, 54, 'leaf'], [N.oakB, 46, 'leaf'], [N.ashA, 50, 'ash']].map(([g, tall, m]) => add(g, m, tall / g.height))
+    : [31, 47, 73].map((q) => add(broadleaf(q, 430 * K, 1.75 / Math.sqrt(K), 6), 'leaf'));
+  const lotGreen = N ? [11, 29].map((q) => add(redCedar(q, 2600), 'spruce', 1, 0, redCedar(q, 520, 2.1)))
+    : [11, 29].map((q) => add(spruce(q, Math.round(17 * Math.sqrt(K)), Math.round(11 * Math.sqrt(K)), 1 / Math.sqrt(K)), 'spruce', 1, 0.5));
+  const farLeaf = [N ? add(N.oakFar, 'leaf', 34 / N.oakFar.height) : add(broadleaf(91, 85, 3.4, 0), 'leaf', 1, 0.5)];
+  const farGreen = [N ? add(redCedar(92, 420, 1.6), 'spruce', 1, 0.5) : add(spruce(92, 8, 6, 1.5), 'spruce', 1, 0.5)];
+  const trees = [];
+  const plant = (leafy, green, items, onLot) => items.forEach((t, i) => {
+    const kinds = t.evergreen ? green : leafy;
+    trees.push({ ...t, spec: kinds[i % kinds.length], onLot });
+  });
 
   // the lot's own trees, same spots as always
   let s = 99;
@@ -239,7 +303,7 @@ export function buildTrees({ touch, nature }) {
     if (!evergreen) for (let i = 0; i < 20; i++) r();   // keeps every later tree in its original spot
     lot.push({ x, y, z: grade(x, y) - 0.2, s: size, evergreen, ...look() });
   }
-  plant(near, lot, true);
+  plant(lotLeaf, lotGreen, lot, true);
 
   // woods beyond the lot: clumps on the hills, thicker toward the horizon
   const wood = [];
@@ -254,6 +318,65 @@ export function buildTrees({ touch, nature }) {
     if (patchy < 0.62 - d / 1100) continue;
     wood.push({ x, y, z: landscape.height(x, y) - 0.4, s: 1 + rv() * 0.7 + d / 2200, evergreen: rv() < 0.28, ...look() });
   }
-  plant(far, wood, false);
-  return out;
+  plant(farLeaf, farGreen, wood, false);
+
+  const group = new THREE.Group();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const t of trees) {
+    const sp = specs[t.spec];
+    t.m = new THREE.Matrix4().compose(new THREE.Vector3(t.x, t.z, t.y), q.setFromAxisAngle(up, t.turn), new THREE.Vector3(t.s * t.fat, t.s, t.s * t.fat).multiplyScalar(sp.k));
+    const h = sp.height * t.s;
+    t.ball = new THREE.Sphere(new THREE.Vector3(t.x, t.z + h * 0.5, t.y), h * 0.68);
+    t.c = new THREE.Color();
+    if (!N) t.evergreen ? t.c.setRGB(0.15 + t.tone * 0.05, 0.25 + t.tone * 0.07, 0.16 + t.tone * 0.05) : t.c.setRGB(0.2 + t.tone * 0.1, 0.27 + t.tone * 0.07, 0.125 + t.tone * 0.035);
+    else if (t.evergreen) t.c.setRGB(0.5 + t.tone * 0.14, 0.52 + t.tone * 0.1, 0.42 + t.tone * 0.1);
+    else t.c.setRGB(0.6 + t.tone * 0.16, 0.62 + t.tone * 0.1, 0.5 + t.tone * 0.1);
+  }
+  const inst = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, Math.max(1, n)); m.count = 0; m.frustumCulled = false; group.add(m); return m; };
+  specs.forEach((sp, i) => {
+    const mine = trees.filter((t) => t.spec === i);
+    const pic = pictureOf(renderer, sp, mats);
+    const picMat = leafMat(pic.map);
+    const weights = [[[sp.full.wood, mats.bark], [sp.full.crown, mats[sp.mat]]], [[sp.light.wood, mats.bark], [sp.light.crown, mats[sp.mat]]], [[pic.geo, picMat]]];
+    sp.sets = weights.map((parts) => parts.map(([g, m]) => { const o = inst(g, m, mine.length); o.receiveShadow = !!mine[0]?.onLot && parts.length > 1; if (m !== mats.bark) o.setColorAt(0, new THREE.Color(1, 1, 1)); return o; }));
+    // shadows need every tree on the lot, in view or not: these are drawn in the shadow pass only
+    if (mine[0]?.onLot) for (const [g, m] of weights[1]) {
+      const o = inst(g, m, mine.length);
+      mine.forEach((t, j) => o.setMatrixAt(j, t.m));
+      o.castShadow = true;
+      o.onBeforeShadow = () => { o.count = mine.length; };
+      o.onAfterShadow = () => { o.count = 0; };
+    }
+  });
+  const frustum = new THREE.Frustum();
+  const pv = new THREE.Matrix4();
+  let last = '';
+  /** Choose what to draw for this camera; `photo` = the full-weight still. */
+  group.userData.update = (camera, photo) => {
+    frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    let key = '';
+    for (const t of trees) {
+      let w = 3;
+      if (frustum.intersectsSphere(t.ball)) {
+        const d = camera.position.distanceTo(t.ball.center);
+        w = photo ? (d < 1200 ? 0 : 2) : d < 190 ? 1 : 2;
+      }
+      t.w = w;
+      key += w;
+    }
+    if (key === last) return;
+    last = key;
+    for (const sp of specs) for (const set of sp.sets) for (const o of set) o.count = 0;
+    for (const t of trees) {
+      if (t.w === 3) continue;
+      specs[t.spec].sets[t.w].forEach((o, part, all) => {
+        o.setMatrixAt(o.count, t.m);
+        if (part === all.length - 1) o.setColorAt(o.count, t.c);
+        o.count++;
+      });
+    }
+    for (const sp of specs) for (const set of sp.sets) for (const o of set) { o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true; }
+  };
+  return group;
 }

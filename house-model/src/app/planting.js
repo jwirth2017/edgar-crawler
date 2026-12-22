@@ -305,9 +305,12 @@ export function createLawn({ touch }) {
   const q = new THREE.Quaternion();
   const up = V(0, 1, 0);
   let last = null;
+  let grown = 0;
+  /** Blades stand in random order, so drawing fewer thins the lawn evenly: a third while moving. */
+  mesh.userData.thin = (on) => { mesh.count = on ? Math.min(grown, 40000) : grown; };
   mesh.userData.grow = (camera) => {
     const [cx, cz, cy] = camera.position.toArray();
-    if (!COUNT || cz - grade(cx, cy) > 14) { mesh.count = 0; last = null; return; }
+    if (!COUNT || cz - grade(cx, cy) > 14) { mesh.count = grown = 0; last = null; return; }
     const f = camera.getWorldDirection(V());
     const key = [cx / 4, cy / 4, Math.atan2(f.z, f.x) * 3].map(Math.round).join();
     if (key === last) return;
@@ -326,7 +329,7 @@ export function createLawn({ touch }) {
       const w = Math.max(0.018, d * 0.00075);
       mesh.setMatrixAt(n++, m4.compose(V(x, grade(x, y) - 0.02, y), q.setFromAxisAngle(up, s * 6.283), V(w, 0.17 + s * 0.12, w)));
     }
-    mesh.count = n;
+    mesh.count = grown = n;
     mesh.instanceMatrix.needsUpdate = true;
   };
   return mesh;

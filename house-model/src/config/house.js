@@ -20,8 +20,9 @@ const HOUSES = {
   farmhouse: { name: 'Modern White Farmhouse', load: () => import('./farmhouse.js') },
   arrowhead: { name: 'Arrowhead-Inspired · 6,700', load: () => import('./arrowhead.js') },
 };
-const DEFAULT = 'farmhouse';
-export const HOUSE_KEY = 'house-model-house';
+const PREVIEW = import.meta.env?.VITE_PREVIEW === '1';      // the private test build opens on Arrowhead
+const DEFAULT = PREVIEW ? 'arrowhead' : 'farmhouse';
+export const HOUSE_KEY = PREVIEW ? 'house-model-house-preview' : 'house-model-house';
 
 function pick() {
   const ok = (id) => (id && HOUSES[id] ? id : null);
