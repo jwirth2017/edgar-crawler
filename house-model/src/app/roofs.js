@@ -51,7 +51,7 @@ export function slabPoly(B, group, topMat, edgeMat, pts, t = ROOF_T) {
 }
 
 /** Triangle of wall (gable end) extruded `t` thick, in the plane x = at or y = at. */
-function gableTriangle(B, group, mat, axis, at, a0, a1, zBase, zApex, t = 0.5) {
+function gableTriangle(B, group, mat, axis, at, a0, a1, zBase, zApex, t = 0.5, hole = null) {
   // shape lies in local XY (x = along the wall, y = elevation), extruded along +Z.
   // For a wall on x = at, the along-wall coordinate is negated so that a
   // +90° turn about Y maps it onto plan y without mirroring the faces.
@@ -64,6 +64,7 @@ function gableTriangle(B, group, mat, axis, at, a0, a1, zBase, zApex, t = 0.5) {
   shape.lineTo(sgn * (a0 + a1) / 2, zApex);
   shape.lineTo(sgn * a0, zBase);
   shape.closePath();
+  if (hole) shape.holes.push(new THREE.Path(hole.map(([x, z]) => new THREE.Vector2(sgn * x, z))));
   const g = new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false });
   if (axis === 'y') {
     g.translate(0, 0, at - t / 2);            // world Z = plan y
@@ -194,6 +195,65 @@ function clipX(pts, at, keep) {
   return out;
 }
 
+/** Rounded slate caps along ridges and hips. */
+function capLines(B, M, group, lines, [lo, hi]) {
+  for (let [a, b] of lines) {
+    if (a[0] > b[0]) [a, b] = [b, a];
+    const cut = (x) => { const t = (x - a[0]) / (b[0] - a[0]); return a.map((v, k) => v + (b[k] - v) * t); };
+    if (b[0] < lo || a[0] > hi) continue;
+    if (a[0] < lo) a = cut(lo);
+    if (b[0] > hi) b = cut(hi);
+    const p = W(...a);
+    const q = W(...b);
+    const d = q.clone().sub(p);
+    if (d.length() < 0.2) continue;
+    const g = new THREE.CylinderGeometry(0.2, 0.2, d.length(), 8, 1);
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()));
+    g.translate((p.x + q.x) / 2, (p.y + q.y) / 2 - 0.02, (p.z + q.z) / 2);
+    B.geom(group, M.slateCap, g);
+  }
+}
+
+/** Fascia, boxed soffit, half-round gutters and front downspouts for a hip roof. */
+function eaves(B, M, group, r, [x0, x1, y0, y1], E, [lo, hi]) {
+  const a = Math.max(x0, lo);
+  const b = Math.min(x1, hi);
+  const f = 0.16;                       // fascia set in from the slate edge
+  const zf0 = E - 0.72;
+  const bar = (p, q, along) => {
+    const len = q - p;
+    const g = new THREE.CylinderGeometry(0.2, 0.2, len, 12, 1, false, 0, Math.PI);
+    const lip = new THREE.CylinderGeometry(0.03, 0.03, len, 6);
+    return { g, lip, mid: (p + q) / 2, along };
+  };
+  const place = ({ g, lip, mid, along }, at, out) => {
+    for (const [geo, off, dz] of [[g, 0, 0], [lip, 0.2, 0.01]]) {
+      if (along === 'x') { geo.rotateX(Math.PI / 2); geo.rotateY(Math.PI / 2); if (geo === g) geo.rotateX(Math.PI / 2); geo.translate(mid, E - 0.1 + dz, at + out * (0.17 + off)); }
+      else { geo.rotateX(Math.PI / 2); if (geo === g) geo.rotateZ(-Math.PI / 2); geo.translate(at + out * (0.17 + off), E - 0.1 + dz, mid); }
+      B.geom(group, M.bronze, geo);
+    }
+  };
+  for (const [y, s] of [[y0, 1], [y1, -1]]) {
+    B.box(group, M.trimDark, a, b, Math.min(y + s * f, y + s * (f + 0.1)), Math.max(y + s * f, y + s * (f + 0.1)), zf0, E + 0.02);
+    B.box(group, M.trimDark, a, b, Math.min(y + s * f, y + s * 1.4), Math.max(y + s * f, y + s * 1.4), zf0 - 0.05, zf0 + 0.03);
+    place(bar(a, b, 'x'), y, -s);
+  }
+  for (const [x, s, skip] of [[x0, 1, lo > -Infinity], [x1, -1, hi < Infinity]]) {
+    if (skip) continue;
+    B.box(group, M.trimDark, Math.min(x + s * f, x + s * (f + 0.1)), Math.max(x + s * f, x + s * (f + 0.1)), y0 + f, y1 - f, zf0, E + 0.02);
+    B.box(group, M.trimDark, Math.min(x + s * f, x + s * 1.4), Math.max(x + s * f, x + s * 1.4), y0 + f, y1 - f, zf0 - 0.05, zf0 + 0.03);
+    place(bar(y0, y1, 'y'), x, -s);
+  }
+  for (const x of { main: [1.5, 70.6], wing: [r.x + r.w - 0.7], garage: [r.x + 0.7] }[r.id] || []) {
+    const y = r.y + r.d + 0.5;
+    B.box(group, M.bronze, x - 0.13, x + 0.13, y - 0.1, y + 0.1, -1.4, zf0 - 0.5);
+    for (const z of [2, 9, 16]) if (z < zf0 - 1) B.box(group, M.bronze, x - 0.17, x + 0.17, y - 0.2, y + 0.12, z, z + 0.12);
+    const g = new THREE.CylinderGeometry(0.11, 0.11, 1.35, 8);
+    g.rotateX(-0.95); g.translate(x, zf0 - 0.18, y + 0.47);
+    B.geom(group, M.bronze, g);
+  }
+}
+
 /** Hip roof over a rectangle: ridge along the long side, slopes on all four sides. */
 export function hipRoof(B, M, r, group = 'roof') {
   const s = r.pitch / 12;
@@ -204,11 +264,12 @@ export function hipRoof(B, M, r, group = 'roof') {
   const h = Math.min(W_, D_) / 2;
   const zr = E + h * s;
   // where the roof butts another building it stops at that wall instead of running on into the room behind it
+  const keepX = [abuts(r.id, r, 'x0') ? r.x + 0.2 : -Infinity, abuts(r.id, r, 'x1') ? r.x + r.w - 0.2 : Infinity];
   const slabPoly = (b, g, top, under, pts) => {
     let P = pts;
     if (abuts(r.id, r, 'x0')) P = clipX(P, r.x + 0.2, 1);
     if (abuts(r.id, r, 'x1')) P = clipX(P, r.x + r.w - 0.2, -1);
-    if (P.length > 2) slab(b, g, top, under, P);
+    if (P.length > 2) slab(b, g, top, M.trimDark, P);
   };
   if (W_ >= D_) {
     const ym = (y0 + y1) / 2, ra = x0 + h, rb = x1 - h;
@@ -216,15 +277,16 @@ export function hipRoof(B, M, r, group = 'roof') {
     slabPoly(B, group, M.roof, M.black, [[x1, y1, E], [x0, y1, E], [ra, ym, zr], [rb, ym, zr]]);
     slabPoly(B, group, M.roof, M.black, [[x0, y1, E], [x0, y0, E], [ra, ym, zr]]);
     slabPoly(B, group, M.roof, M.black, [[x1, y0, E], [x1, y1, E], [rb, ym, zr]]);
-    if (rb > ra) B.box(group, M.black, ra, rb, ym - 0.3, ym + 0.3, zr - 0.1, zr + 0.15);
+    capLines(B, M, group, [[[ra, ym, zr], [rb, ym, zr]], [[x0, y0, E], [ra, ym, zr]], [[x0, y1, E], [ra, ym, zr]], [[x1, y0, E], [rb, ym, zr]], [[x1, y1, E], [rb, ym, zr]]], keepX);
   } else {
     const xm = (x0 + x1) / 2, ra = y0 + h, rb = y1 - h;
     slabPoly(B, group, M.roof, M.black, [[x0, y1, E], [x0, y0, E], [xm, ra, zr], [xm, rb, zr]]);
     slabPoly(B, group, M.roof, M.black, [[x1, y0, E], [x1, y1, E], [xm, rb, zr], [xm, ra, zr]]);
     slabPoly(B, group, M.roof, M.black, [[x0, y0, E], [x1, y0, E], [xm, ra, zr]]);
     slabPoly(B, group, M.roof, M.black, [[x1, y1, E], [x0, y1, E], [xm, rb, zr]]);
-    if (rb > ra) B.box(group, M.black, xm - 0.3, xm + 0.3, ra, rb, zr - 0.1, zr + 0.15);
+    capLines(B, M, group, [[[xm, ra, zr], [xm, rb, zr]], [[x0, y0, E], [xm, ra, zr]], [[x1, y0, E], [xm, ra, zr]], [[x0, y1, E], [xm, rb, zr]], [[x1, y1, E], [xm, rb, zr]]], keepX);
   }
+  eaves(B, M, group, r, [x0, x1, y0, y1], E, keepX);
   return zr;
 }
 
@@ -281,12 +343,31 @@ export function crossGable(B, M, r, group = 'roof') {
   const yF = face + dir * o;
   const yB = r.wallY - dir * r.back;
   const E = r.eave - o * s;
-  slabPoly(B, group, M.roof, M.black, [[x0 - o, yF, E], [x0 - o, yB, E], [xm, yB, zr], [xm, yF, zr]]);
-  slabPoly(B, group, M.roof, M.black, [[x1 + o, yB, E], [x1 + o, yF, E], [xm, yF, zr], [xm, yB, zr]]);
-  B.box(group, M.black, xm - 0.3, xm + 0.3, Math.min(yF, yB), Math.max(yF, yB), zr - 0.1, zr + 0.15);
+  slabPoly(B, group, M.roof, M.trimDark, [[x0 - o, yF, E], [x0 - o, yB, E], [xm, yB, zr], [xm, yF, zr]]);
+  slabPoly(B, group, M.roof, M.trimDark, [[x1 + o, yB, E], [x1 + o, yF, E], [xm, yF, zr], [xm, yB, zr]]);
+  const cap = new THREE.CylinderGeometry(0.2, 0.2, Math.abs(yF - yB), 8);
+  cap.rotateX(Math.PI / 2); cap.translate(xm, zr - 0.02, (yF + yB) / 2);
+  B.geom(group, M.slateCap, cap);
   const mat = r.face === 'stone' ? M.stone : M.siding;
   const zBase = r.project ? r.eave - 1.2 : r.eave - 0.05;
-  gableTriangle(B, group, mat, 'y', face + dir * 0.1, x0, x1, zBase, zr - 0.05, 0.6);
+  // the gable window is a real opening with a shallow lit attic room behind it
+  const w0 = r.window;
+  let hole = null;
+  if (w0 && r.face === 'stone' && group === 'roof') {
+    const cx = w0.cx ?? xm;
+    const h = w0.w / 2;
+    hole = [[cx - h, w0.z0], [cx + h, w0.z0]];
+    if (w0.arch) for (let i = 0; i <= 24; i++) { const a = (Math.PI * i) / 24; hole.push([cx + h * Math.cos(a), w0.z1 - h + h * Math.sin(a)]); }
+    else for (let i = 0; i <= 28; i++) { const x = cx + h - (2 * h * i) / 28; hole.push([x, rakeTop(w0, x, xm, zr, s)]); }
+    // plaster lining laid just over the main roof slope that passes behind the window, up to where it meets the gable ridge
+    const ms = (exterior.roofs.find((q) => q.id === 'main')?.pitch ?? 12) / 12;
+    const lift = 0.45;
+    const run = (zr - 0.3 - r.eave - lift) / ms;
+    slabPoly(B, group, M.drywall, M.drywall, [[x0 + 0.5, face - dir * 0.2, r.eave + lift], [x1 - 0.5, face - dir * 0.2, r.eave + lift], [xm, face - dir * run, zr - 0.3]], 0.06);
+    B.attic = [...(B.attic || []), [cx, face - dir * 1.8, w0.z0 + 4.2]];
+  }
+  gableTriangle(B, group, mat, 'y', face + dir * 0.1, x0, x1, zBase, zr - 0.05, 0.6, hole);
+  if (hole) B.box(group, M.limestone, (w0.cx ?? xm) - w0.w / 2 - 0.3, (w0.cx ?? xm) + w0.w / 2 + 0.3, Math.min(face, face + dir * 0.6), Math.max(face, face + dir * 0.6), w0.z0 - 0.35, w0.z0);
   // trim board under the rakes
   if (r.project) {
     // portico: stone piers at the outer corners, beam, and a coffered ceiling
@@ -297,9 +378,10 @@ export function crossGable(B, M, r, group = 'roof') {
   }
   if (r.window) {
     const w = r.window;
-    if (w.arch) archWindow(B, M, group, face, w.cx ?? xm, w.w, w.z0, w.z1, dir);
+    if (w.arch) archWindow(B, M, group, face - dir * (hole ? 0.3 : 0), w.cx ?? xm, w.w, w.z0, w.z1, dir);
     else {
-      const t = [face + dir * 0.25, face + dir * 0.42];
+      const t = hole ? [face - dir * 0.05, face + dir * 0.12] : [face + dir * 0.25, face + dir * 0.42];
+      if (group === 'roof') { rakedWindow(B, M, group, w, xm, zr, s, t); return; }
       B.box(group, M.glass, (w.cx ?? xm) - w.w / 2, (w.cx ?? xm) + w.w / 2, Math.min(...t), Math.max(...t), w.z0, w.z1, { shadow: false });
       const n = Math.max(1, Math.round(w.w / 2));
       for (let i = 0; i <= n; i++) {
@@ -308,6 +390,36 @@ export function crossGable(B, M, r, group = 'roof') {
       }
       for (const z of [w.z0, w.z1, (w.z0 + w.z1) / 2]) B.box(group, M.black, (w.cx ?? xm) - w.w / 2, (w.cx ?? xm) + w.w / 2, Math.min(...t), Math.max(...t) + 0.05, z - 0.12, z + 0.12);
     }
+  }
+}
+
+const rakeTop = (w, x, xm, zr, s) => Math.min(w.z1, zr - Math.abs(x - xm) * s - 0.75);
+
+/** Square gable window whose top corners are trimmed to the roof line where the opening is wider than the gable. */
+function rakedWindow(B, M, group, w, xm, zr, s, [t0, t1]) {
+  const cx = w.cx ?? xm;
+  const half = w.w / 2;
+  const top = (x) => rakeTop(w, x, xm, zr, s);
+  const y0 = Math.min(t0, t1);
+  const y1 = Math.max(t0, t1);
+  const outline = [[cx - half, w.z0], [cx + half, w.z0]];
+  for (let i = 0; i <= 28; i++) { const x = cx + half - (2 * half * i) / 28; outline.push([x, top(x)]); }
+  const shape = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, z)));
+  const g = new THREE.ExtrudeGeometry(shape, { depth: 0.05, bevelEnabled: false });
+  g.translate(0, 0, y0 + 0.05);
+  B.geom(group, M.glass, g, { shadow: false });
+  const bar = (a, b, th) => {
+    const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], 0);
+    const m = new THREE.Matrix4().makeRotationZ(Math.atan2(d.y, d.x));
+    m.setPosition((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (y0 + y1) / 2);
+    B.boxM(group, M.black, d.length() + th * 0.6, th, y1 - y0, m);
+  };
+  for (let i = 0; i < outline.length; i++) bar(outline[i], outline[(i + 1) % outline.length], 0.2);
+  const n = Math.max(2, Math.round(w.w / 1.75));
+  for (let i = 1; i < n; i++) { const x = cx - half + (2 * half * i) / n; bar([x, w.z0], [x, top(x)], i * 2 === n ? 0.16 : 0.08); }
+  for (let z = w.z0 + 1.7; z < w.z1 - 0.5; z += 1.7) {
+    const reach = Math.min(half, (zr - 0.75 - z) / s);
+    if (reach > 0.3) bar([Math.max(cx - half, xm - reach), z], [Math.min(cx + half, xm + reach), z], 0.08);
   }
 }
 
@@ -403,8 +515,13 @@ export function chimneys(B, M, list, group = 'roof') {
     B.box(group, M.stone, c.x - 0.4, c.x + c.w + 0.4, c.y - 0.4, c.y + c.d + 0.4, c.top - 1.4, c.top - 0.9);
     for (let i = 0; i < (c.pots || 2); i++) {
       const px = c.x + 0.6 + i * 1.5;
-      B.box(group, M.terracotta || M.black, px, px + 0.8, c.y + c.d / 2 - 0.4, c.y + c.d / 2 + 0.4, c.top, c.top + 1.6);
+      const g = new THREE.LatheGeometry([[0.36, 0], [0.42, 0.06], [0.42, 0.22], [0.34, 0.3], [0.29, 1.3], [0.36, 1.38], [0.36, 1.55], [0.27, 1.6], [0.24, 1.2]].map(([x, y]) => new THREE.Vector2(x, y)), 18);
+      g.translate(px + 0.4, c.top + 0.28, c.y + c.d / 2);
+      B.geom(group, M.terracotta, g);
     }
+    // sloped limestone crown with a drip edge
+    B.box(group, M.limestone, c.x - 0.25, c.x + c.w + 0.25, c.y - 0.25, c.y + c.d + 0.25, c.top - 0.05, c.top + 0.18);
+    B.box(group, M.limestone, c.x + 0.05, c.x + c.w - 0.05, c.y + 0.05, c.y + c.d - 0.05, c.top + 0.18, c.top + 0.3);
   }
 }
 

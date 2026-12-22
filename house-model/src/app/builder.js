@@ -55,6 +55,8 @@ export class Builder {
     if (x1 - x0 < 1e-4 || y1 - y0 < 1e-4 || z1 - z0 < 1e-4) return;
     const g = new THREE.BoxGeometry(x1 - x0, z1 - z0, y1 - y0);
     g.translate((x0 + x1) / 2, (z0 + z1) / 2, (y0 + y1) / 2);
+    // leave off hidden faces (0 +x, 1 -x, 2 top, 3 bottom, 4 +y, 5 -y) where pieces meet end to end
+    if (opts.skip?.length) g.setIndex([...g.index.array].filter((_, i) => !opts.skip.includes(Math.floor(i / 6))));
     worldUV(g);
     this.add(group, material, g, opts);
     if (opts.collide) this.collider(x0, x1, y0, y1, z0, z1);

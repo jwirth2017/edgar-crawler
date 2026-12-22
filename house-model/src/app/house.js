@@ -135,7 +135,7 @@ export function buildLevelWalls(B, M, key) {
       for (const p of pieces) {
         if (p.rail) { railing(B, M, key, w, p.a, p.b, p.z0); continue; }
         B.box(key, M.drywall, ...rectAlong(w, p.a, p.b, -t / 2, t / 2), p.z0, p.z1, { collide: true });
-        if (ext) cladding(B, M, key, w, p, out, t, zRef);
+        if (ext) cladding(B, M, key, w, p, out, t, zRef, [Math.abs(p.a - w.from + t / 2) < EPS, Math.abs(p.b - w.to - t / 2) < EPS]);
         // room-side wall finish (painted block, bare drywall) on unfinished rooms
         for (const [base, sign] of [[A, -1], [C, 1]]) for (const [room, grp] of variants(key, base)) {
           if (!room || room.void || room.hall) continue;
@@ -156,11 +156,11 @@ export function buildLevelWalls(B, M, key) {
   }
 }
 
-/** Walls that carry a roof stop just under it, so their outer face never shows through the slope at the eave. */
+/** Drawing only: walls that carry a roof are drawn stopping just under the slates, so their tops do not poke through as a pale line. */
 function UNDER_ROOF(key, room) {
   if (key === 'basement') return 0;
   if (key === 'main' && inRect(MAIN_BLOCK, room.x + room.w / 2, room.y + room.d / 2)) return 0;
-  return 0.4;
+  return 0.45;
 }
 
 function exteriorTop(key, room) {
@@ -199,10 +199,14 @@ function onCoveredFace(w) {
 }
 
 /** Exterior skin: board-and-batten, stone wainscot, or full stone below grade. */
-function cladding(B, M, key, w, p, out, t, zRef) {
+function cladding(B, M, key, w, p, out, t, zRef, ends) {
   const o0 = out * (t / 2);
   const o1 = out * (t / 2 + 0.07);
-  const rect = (z0, z1, mat) => z1 > z0 + EPS && B.box(key, mat, ...rectAlong(w, p.a - 0.07, p.b + 0.07, o0, o1), z0, z1);
+  // manor: pieces of one stone wall meet flush, with no end faces between them (those showed as hairlines)
+  const plain = exterior.style !== 'manor' || key === 'poolhouse';
+  const [ga, gb] = ends.map((e) => (plain || e ? 0.07 : 0));
+  const skip = plain ? [] : [!ends[0] && (w.axis === 'y' ? 1 : 5), !ends[1] && (w.axis === 'y' ? 0 : 4)].filter((v) => v !== false);
+  const rect = (z0, z1, mat) => z1 > z0 + EPS && B.box(key, mat, ...rectAlong(w, p.a - ga, p.b + gb, o0, o1), z0, z1, { skip });
   if (key === 'basement') return rect(p.z0, p.z1, M.stone);
   if (key === 'upper') return rect(p.z0, p.z1, M.siding);
   const wains = onCoveredFace(w) ? -Infinity : zRef + exterior.wainscotHeight;
@@ -244,6 +248,7 @@ function openingUnit(B, M, key, w, o, zRef, t, ext, inSign) {
     const z0 = zRef + sill;
     const z1 = zRef + head;
     if (!ext) return;
+    if (exterior.style === 'manor' && key !== 'poolhouse') { manorWindow(B, M, key, w, o, z0, z1, t, -inSign, pane); return; }
     frame(o.from, o.from + fw, z0, z1);
     frame(o.to - fw, o.to, z0, z1);
     frame(o.from, o.to, z0, z0 + fw);
@@ -287,6 +292,7 @@ function openingUnit(B, M, key, w, o, zRef, t, ext, inSign) {
     frame(o.from, o.from + fw, zRef, z1, M.black);
     frame(o.to - fw, o.to, zRef, z1, M.black);
     frame(o.from, o.to, z1 - fw, z1, M.black);
+    if (exterior.style === 'manor') shutDoors(B, M, w, o.from + fw, o.to - fw, zRef, z1 - fw, -inSign);
     // two glass doors swung open into the foyer
     for (const [hinge, dir] of [[o.from + fw, 1], [o.to - fw, -1]]) {
       const len = width / 2 - fw;
@@ -329,6 +335,72 @@ function openingUnit(B, M, key, w, o, zRef, t, ext, inSign) {
     frame(o.from - 0.4, o.from, zRef, z1 + 0.4, M.cedar);
     frame(o.to, o.to + 0.4, zRef, z1 + 0.4, M.cedar);
     frame(o.from - 0.4, o.to + 0.4, z1, z1 + 0.5, M.cedar);
+  }
+}
+
+/**
+ * Window set back in a stone wall: stone returns the depth of the wall, a cut
+ * limestone lintel and sloping sill outside, slim black sashes with divided
+ * lites, and painted casing with a stool inside. Same opening, same size.
+ */
+function manorWindow(B, M, key, w, o, z0, z1, t, out, pane) {
+  const face = t / 2 + 0.07;
+  const at = (mat, a, b, o0, o1, za, zb, opts) => B.box(key, mat, ...rectAlong(w, a, b, out * o0, out * o1), za, zb, opts);
+  const [f, e] = [o.from, o.to];
+  // returns
+  at(M.stone, f, f + 0.04, 0.02, face, z0, z1);
+  at(M.stone, e - 0.04, e, 0.02, face, z0, z1);
+  // lintel and sill
+  at(M.limestone, f - 0.5, e + 0.5, 0, face + 0.07, z1, z1 + 0.72);
+  at(M.limestone, f - 0.3, e + 0.3, 0.02, face + 0.24, z0 - 0.3, z0);
+  // frame, then sash units mulled together about every 2.7 ft
+  const fr = 0.13;
+  at(M.black, f + 0.04, f + 0.04 + fr, -0.06, 0.1, z0, z1);
+  at(M.black, e - 0.04 - fr, e - 0.04, -0.06, 0.1, z0, z1);
+  at(M.black, f, e, -0.06, 0.1, z1 - fr, z1);
+  at(M.black, f, e, -0.06, 0.13, z0, z0 + fr);
+  const [a0, a1] = [f + 0.04 + fr, e - 0.04 - fr];
+  const n = Math.max(1, Math.round((a1 - a0) / 2.7));
+  const u = (a1 - a0) / n;
+  for (let i = 0; i < n; i++) {
+    const [s0, s1] = [a0 + u * i, a0 + u * (i + 1)];
+    if (i) at(M.black, s0 - 0.08, s0 + 0.08, -0.05, 0.1, z0 + fr, z1 - fr);
+    const st = 0.13;                       // sash stiles and rails
+    at(M.black, s0, s0 + st, -0.02, 0.075, z0 + fr, z1 - fr);
+    at(M.black, s1 - st, s1, -0.02, 0.075, z0 + fr, z1 - fr);
+    at(M.black, s0, s1, -0.02, 0.075, z0 + fr, z0 + fr + 0.17);
+    at(M.black, s0, s1, -0.02, 0.075, z1 - fr - st, z1 - fr);
+    const rows = Math.max(1, Math.round((z1 - z0) / 1.5));
+    const m = (s0 + s1) / 2;
+    if (u > 1.9) at(M.black, m - 0.03, m + 0.03, 0, 0.065, z0 + fr, z1 - fr);
+    for (let k = 1; k < rows; k++) { const z = z0 + fr + ((z1 - z0 - 2 * fr) * k) / rows; at(M.black, s0, s1, 0, 0.065, z - 0.03, z + 0.03); }
+  }
+  pane(f + 0.04, e - 0.04, z0, z1);
+  // inside casing and stool
+  const c = 0.32;
+  at(M.trimWhite, f - c, f, -t / 2 - 0.06, -t / 2, z0 - c, z1 + c);
+  at(M.trimWhite, e, e + c, -t / 2 - 0.06, -t / 2, z0 - c, z1 + c);
+  at(M.trimWhite, f - c - 0.05, e + c + 0.05, -t / 2 - 0.08, -t / 2, z1, z1 + c + 0.06);
+  at(M.trimWhite, f - c - 0.08, e + c + 0.08, -t / 2 - 0.2, -t / 2 + 0.1, z0 - 0.08, z0);
+}
+
+/** The front doors closed, for looking at the house from outside (they stand open when you walk through). */
+function shutDoors(B, M, w, a, b, z0, z1, out) {
+  const at = (mat, p, q, o0, o1, za, zb, opts) => B.box('doorsShut', mat, ...rectAlong(w, p, q, out * o0, out * o1), za, zb, opts);
+  const m = (a + b) / 2;
+  for (const [p, q, h] of [[a, m - 0.015, -1], [m + 0.015, b, 1]]) {
+    at(M.black, p, p + 0.34, -0.02, 0.13, z0, z1);
+    at(M.black, q - 0.34, q, -0.02, 0.13, z0, z1);
+    at(M.black, p, q, -0.02, 0.13, z0, z0 + 1.25);
+    at(M.black, p + 0.5, q - 0.5, 0.13, 0.16, z0 + 0.3, z0 + 1.0);
+    at(M.black, p, q, -0.02, 0.13, z1 - 0.4, z1);
+    const [g0, g1] = [p + 0.34, q - 0.34];
+    at(M.glass, g0, g1, 0.04, 0.07, z0 + 1.25, z1 - 0.4, { shadow: false });
+    for (const k of [1 / 3, 2 / 3]) { const x = g0 + (g1 - g0) * k; at(M.black, x - 0.03, x + 0.03, 0, 0.11, z0 + 1.25, z1 - 0.4); }
+    for (let k = 1; k < 5; k++) { const z = z0 + 1.25 + ((z1 - z0 - 1.65) * k) / 5; at(M.black, g0, g1, 0, 0.11, z - 0.03, z + 0.03); }
+    const hx = h < 0 ? q - 0.17 : p + 0.17;
+    at(M.brass, hx - 0.03, hx + 0.03, 0.2, 0.26, z0 + 2.4, z0 + 4.6);
+    for (const z of [2.6, 4.4]) at(M.brass, hx - 0.03, hx + 0.03, 0.12, 0.24, z0 + z - 0.03, z0 + z + 0.03);
   }
 }
 
@@ -379,7 +451,9 @@ export function buildLevelFloors(B, M, key) {
   const ceilGroup = `ceil_${key}`;
   if (key === 'upper') {
     const zc = floors.upper.floor + floors.upper.ceiling;
-    for (const f of floor.footprint) B.box(ceilGroup, M.drywall, f.x, f.x + f.w, f.y, f.y + f.d, zc, zc + 0.4);
+    // held back from the wall line: at full size its edge stuck out through the roof as a white strip above the eave
+    const e = 1.1;
+    for (const f of floor.footprint) B.box(ceilGroup, M.drywall, f.x + e, f.x + f.w - e, f.y + e, f.y + f.d - e, zc, zc + 0.4);
   }
   if (key === 'main') {
     for (const r of allRooms(floor)) {
@@ -527,6 +601,7 @@ function basementStairTop(B, M, lower) {
 }
 
 // ─── grand curved stair (main → upper) ──────────────────────────────────────
+const FRONT_INSIDE = floors.main.footprint[0].y + floors.main.footprint[0].d - build.exteriorWall / 2;
 function buildGrandStair(B, M) {
   const g = grandStair;
   if (!g) return;
@@ -567,6 +642,7 @@ function buildGrandStair(B, M) {
   // starting newel + a bullnose first step flaring past the stringer
   const foot = P(a0, (g.rIn + g.rOut) / 2);
   const [n0] = [P(a0, g.rOut + 0.4)];
+  n0[1] = Math.min(n0[1], FRONT_INSIDE - 0.1);   // keep it in the foyer: it was landing out on the stoop
   B.box(grp, M.trimWhite, n0[0] - 0.35, n0[0] + 0.35, n0[1] - 0.35, n0[1] + 0.05, zM, zM + 4, { collide: true });
   B.box(grp, M.oakLVP, n0[0] - 0.45, n0[0] + 0.45, n0[1] - 0.45, n0[1] + 0.15, zM + 4, zM + 4.3);
   void foot;

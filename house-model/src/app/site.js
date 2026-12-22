@@ -45,7 +45,8 @@ export function buildTerrain(M) {
   geo.setIndex(idx);
   geo.computeVertexNormals();
 
-  const maps = { 1: siteTexture(site, SITE_EXTENT, 4, 1), 2: siteTexture(site, SITE_EXTENT, 4, 2) };
+  const ppf = matchMedia('(pointer: coarse)').matches ? 4 : 10;
+  const maps = { 1: siteTexture(site, SITE_EXTENT, ppf, 1), 2: siteTexture(site, SITE_EXTENT, ppf, 2) };
   const mat = new THREE.MeshStandardMaterial({ map: maps[phases.default], roughness: 0.97 });
   // cut the terrain away inside the house footprints, and the pool in Phase 2
   const holes = terrainHoles.slice(0, 3).map((r) => new THREE.Vector4(r.x, r.y, r.x + r.w, r.y + r.d));
@@ -87,13 +88,18 @@ export function buildTerrain(M) {
   return [mesh, farGround()];
 }
 
+/** Scanned exposed-aggregate paving, laid over the painted drive and walks. */
+export const paving = { on: { value: 0 }, map: { value: null } };
+
 /** Grass, gravel and paving detail on top of the site paint (or, beyond the lot, instead of it). */
 function paintGround(mat, far) {
   const road = `${site.road.y.toFixed(1)}`;
   const half = `${(site.road.width / 2).toFixed(1)}`;
   patch(mat, far ? 'far-ground' : 'ground', (sh) => {
+    sh.uniforms.uPave = paving.map;
+    sh.uniforms.uPaveOn = paving.on;
     sh.fragmentShader = sh.fragmentShader
-      .replace('void main() {', `${LAWN}\nvoid main() {`)
+      .replace('void main() {', `uniform sampler2D uPave; uniform float uPaveOn;\n${LAWN}\nvoid main() {`)
       .replace('#include <map_fragment>', far ? `
         float gd = length(vViewPosition);
         diffuseColor.rgb = lawn(vWPos.xz, gd, 0.0);
@@ -111,6 +117,18 @@ function paintGround(mat, far) {
         { float g = smoothstep(0.02, 0.09, diffuseColor.g - max(diffuseColor.r * 1.35, diffuseColor.b * 1.6) + 0.03);
           float stripe = mod(floor((vWPos.x - ${SITE_EXTENT[0].toFixed(1)}) / 8.0), 2.0) * 0.09 - 0.045;
           vec3 hard = diffuseColor.rgb * (0.9 + 0.22 * fbmN(vWPos.xz * 0.3) + (vNoise(vWPos.xz * 11.0) - 0.5) * 0.22 * exp(-gd * 0.012));
+          if (uPaveOn > 0.0) {
+            // two overlapping scales so the scan never lines up with itself, saw-cut joints, tire wear and drying patches
+            vec3 a = texture2D(uPave, vWPos.xz / 7.0).rgb;
+            vec3 b = texture2D(uPave, mat2(0.8, 0.6, -0.6, 0.8) * vWPos.xz / 10.3).rgb;
+            vec3 ag = mix(a, b, smoothstep(0.35, 0.65, fbmN(vWPos.xz * 0.25)));
+            float lum = dot(diffuseColor.rgb, vec3(0.33));
+            float isDrive = smoothstep(0.42, 0.5, lum);
+            vec2 j = abs(fract((vWPos.xz + vec2(4.0, 0.0)) / 12.0) - 0.5) * 12.0;
+            float cut = (1.0 - smoothstep(0.02, 0.05 + gd * 0.0008, 6.0 - max(j.x, j.y))) * exp(-gd * 0.008);
+            vec3 pv = ag * vec3(1.42, 1.42, 1.36) * (0.72 + 0.5 * fbmN(vWPos.xz * 0.12 + 5.0)) * (0.9 + 0.2 * fbmN(vWPos.xz * 1.1));
+            hard = mix(hard, pv * (1.0 - 0.55 * cut), isDrive * uPaveOn);
+          }
           diffuseColor.rgb = mix(hard, lawn(vWPos.xz, gd, stripe), g); }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         { float k = 0.35 * exp(-gd * 0.02);

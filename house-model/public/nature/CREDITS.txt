@@ -1,0 +1,4 @@
+Tree shapes, leaf and bark images: EZ-Tree by Daniel Greenheck, MIT License (github.com/dgreenheck/ez-tree).
+Bark photographs originally from Poly Haven (CC0).
+
+public/photo: Poly Haven, CC0 (polyhaven.com): sky "Kloppenheim 06 (Pure Sky)", "Rustic Stone Wall 02", "Grey Roof 01", "Gravel Concrete".

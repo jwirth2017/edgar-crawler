@@ -39,15 +39,47 @@ export function addMacroTone(mat, amount) {
   });
 }
 
-/** Windows: reflections stay solid (not faded by the pane's transparency), stronger at grazing angles. */
+/** Age on a stone wall: grain in each block, faint rain streaks, and soil splash near the ground. */
+export function addWeather(mat, ground) {
+  patch(mat, 'weather', (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      { vec2 q = vec2(vWPos.x + vWPos.z, vWPos.y);
+        float fine = fbmN(q * vec2(11.0, 14.0)) - 0.5;
+        float streak = fbmN(vec2(q.x * 2.6, q.y * 0.16)) - 0.5;
+        float soil = 1.0 - smoothstep(0.0, 2.6, q.y - ${ground.toFixed(2)} + 1.6 * (fbmN(q * 0.9) - 0.5));
+        diffuseColor.rgb *= 1.0 + 0.32 * fine + 0.26 * streak;
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.6, 0.56, 0.46), soil * 0.55); }`);
+  });
+}
+
+/** Windows: a thin tint you see through, with full-strength reflections laid over it. */
 export function addGlassGlow(mat) {
+  mat.blending = THREE.CustomBlending;
+  mat.blendSrc = THREE.OneFactor;
+  mat.blendDst = THREE.OneMinusSrcAlphaFactor;
   patch(mat, 'glass', (sh) => {
     sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
-      { float f = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 4.0);
-        float glow = clamp(max(totalEmissiveRadiance.r, 0.0), 0.0, 1.0);
-        diffuseColor.a = clamp(max(mix(diffuseColor.a, 0.88, f), glow * 0.72), 0.0, 1.0); }
+      { float f = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 5.0);
+        float glow = clamp(totalEmissiveRadiance.r, 0.0, 1.0);
+        diffuseColor.a = clamp(0.12 + 0.75 * f + glow * 0.6, 0.0, 1.0);
+        outgoingLight = totalSpecular + totalEmissiveRadiance * 0.6; }
       #include <opaque_fragment>`);
   });
+}
+
+/** Let the still-photo renderer trade the flat environment light for shadowed skylight, on every material. */
+export function shareEnvLight(mat, amount) {
+  if (!mat.isMeshStandardMaterial || mat.userData.envShared) return;
+  mat.userData.envShared = true;
+  const prev = mat.onBeforeCompile;
+  const key = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (sh, r) => {
+    prev.call(mat, sh, r);
+    sh.uniforms.uEnvDiffuse = amount;
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform float uEnvDiffuse;\nvoid main() {')
+      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n#if defined( RE_IndirectDiffuse )\n iblIrradiance *= uEnvDiffuse;\n#endif');
+  };
+  mat.customProgramCacheKey = () => `${key}|env`;
 }
 
 /** Pool water: drifting ripples and see-through that fades toward the horizon. */

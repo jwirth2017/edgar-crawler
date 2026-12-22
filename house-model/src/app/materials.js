@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { phases, exterior } from '../config/house.js';
 import { surface, rng } from './surfaces.js';
-import { addMacroTone, addGlassGlow, addWaves } from './shaders.js';
+import { addWeather, addMacroTone, addGlassGlow, addWaves } from './shaders.js';
 
 function canvasTexture(px, py, draw, tileFtX, tileFtY = tileFtX, srgb = true) {
   const c = document.createElement('canvas');
@@ -194,6 +194,12 @@ export function makeMaterials() {
     porcelain: std({ color: '#ffffff', roughness: 0.25 }),
     tv: std({ color: '#0e0f11', roughness: 0.3, metalness: 0.2 }),
     rail: std({ color: '#141516', roughness: 0.4, metalness: 0.6 }),
+    // stone trim, dark metalwork and roof-edge parts for the manor
+    limestone: std({ ...surface('concrete'), color: '#e9e1d0', roughness: 0.85 }),
+    bronze: std({ color: '#2d2723', roughness: 0.45, metalness: 0.55 }),
+    trimDark: std({ color: '#2f2a26', roughness: 0.7 }),
+    slateCap: std({ color: '#585c63', roughness: 0.75 }),
+    brass: std({ color: '#a5814a', roughness: 0.3, metalness: 1 }),
     terracotta: std({ color: '#a5643f', roughness: 0.9 }),
     lantern: std({ color: '#f3e3c0', roughness: 0.4, emissive: '#ffc070', emissiveIntensity: 0 }),
     matTurf: std({ color: '#7fbf5a', roughness: 1 }),
@@ -230,6 +236,7 @@ export function makeMaterials() {
   });
   M.navy.color.set('#2a3d60');
   // break up tiling across big faces, and give glass and water their reflections
+  if (manor) for (const m of new Set([M.stone, M.siding])) { addWeather(m, -1.5); m.normalScale.setScalar(1.35); }
   for (const m of new Set([M.stone, M.siding, M.roof, M.deck, M.concrete])) addMacroTone(m, m === M.siding && !manor ? 0.05 : 0.2);
   addGlassGlow(M.glass);
   addWaves(M.water);
@@ -238,6 +245,17 @@ export function makeMaterials() {
     return M[name];
   };
   return M;
+}
+
+let paint = null;
+/** Painted ground color [r, g, b] at a plan point (null off the drawing). */
+export function groundPaint(x, y) {
+  if (!paint) return null;
+  const i = Math.floor((x - paint.x0) * paint.k);
+  const j = Math.floor((y - paint.y0) * paint.k);
+  if (i < 0 || j < 0 || i >= paint.w || j >= paint.h) return null;
+  const o = (j * paint.w + i) * 4;
+  return [paint.d[o], paint.d[o + 1], paint.d[o + 2]];
 }
 
 /** Top-down ground paint for the site, `ppf` pixels per foot. */
@@ -323,6 +341,16 @@ export function siteTexture(site, extent, ppf = 4, phase = 1) {
   const p = phases[2].pool;
   if (phase === 2)
   R(p.x - 1.5, p.y - 1.5, p.w + 3, p.d + 3, '#efe9dc');
+  if (phase === 1) {
+    // small copy to look up what is lawn and what is paved
+    const s = document.createElement('canvas');
+    const k = 4;
+    s.width = (x1 - x0) * k;
+    s.height = (y1 - y0) * k;
+    const sg = s.getContext('2d', { willReadFrequently: true });
+    sg.drawImage(c, 0, 0, s.width, s.height);
+    paint = { x0, y0, k, w: s.width, h: s.height, d: sg.getImageData(0, 0, s.width, s.height).data };
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;

@@ -129,28 +129,62 @@ function spruce(seed, tiers, per, wide = 1) {
   return { wood: limb(V(0, -1.5, 0), V(0, 25, 0), 0.55, 0.06, 6), crown: cards(list) };
 }
 
-export function buildTrees({ touch }) {
+/** Eastern red cedar, the native Missouri evergreen: dense, upright, foliage nearly to the ground. About 27 ft tall. */
+function redCedar(seed, count) {
+  const r = rng(seed);
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const list = [];
+  const lobes = Array.from({ length: 26 }, () => ({ a: r() * 6.283, y: r(), k: 0.75 + r() * 0.5 }));
+  for (let i = 0; i < count; i++) {
+    const t = 1 - Math.sqrt(1 - r() * 0.985);
+    const a = r() * 6.283;
+    // ragged outline: lobes of foliage standing out from a tapering column
+    let k = 0.82;
+    for (const l of lobes) { const da = Math.abs(((a - l.a + 9.425) % 6.283) - 3.1416); k = Math.max(k, l.k * (1 - da * 0.9 - Math.abs(t - l.y) * 7)); }
+    const R = 5.6 * Math.pow(1 - t, 0.72) * Math.min(1, 0.7 + t * 4) * k * (0.72 + r() * 0.3) + 0.15;
+    const out = V(Math.cos(a), 0, Math.sin(a));
+    const o = V(out.x * R, 0.9 + t * 26, out.z * R);
+    const grow = out.clone().multiplyScalar(0.55).add(V((r() - 0.5) * 0.7, 0.85, (r() - 0.5) * 0.7)).normalize();
+    const side = V(r() - 0.5, r() - 0.5, r() - 0.5).cross(grow).normalize();
+    const s = 0.75 + r() * 0.5;
+    list.push({ o, u: side.multiplyScalar(s * 0.8), v: grow.multiplyScalar(s), n: out.clone().add(V(0, 0.45, 0)).normalize() });
+  }
+  return { wood: limb(V(0, -1.5, 0), V(0, 25, 0), 0.5, 0.06, 6), crown: cards(list) };
+}
+
+export function buildTrees({ touch, nature }) {
   const mats = {};
   const leafMat = (kind) => {
-    const m = new THREE.MeshStandardMaterial({ map: sprite(kind), roughness: 0.9, side: THREE.DoubleSide, alphaTest: 0.42 });
+    const m = new THREE.MeshStandardMaterial({ map: typeof kind === 'string' ? sprite(kind) : kind, roughness: 0.75, side: THREE.DoubleSide, alphaTest: 0.42 });
     // light both sides of a card alike, from the crown's rounded shape
     m.onBeforeCompile = (sh) => {
       sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
-        'float faceDirection = 1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;');
+        'float faceDirection = 1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;')
+        // distant leaves shrink to a haze and would drop out: thicken them as they get smaller
+        .replace('#include <alphatest_fragment>', `#ifdef USE_MAP
+          { vec2 px = vMapUv * vec2(textureSize(map, 0)); vec2 a = dFdx(px); vec2 b = dFdy(px);
+            diffuseColor.a *= 1.0 + 0.32 * max(0.0, 0.5 * log2(max(dot(a, a), dot(b, b)))); }
+          #endif
+          #include <alphatest_fragment>`);
     };
     m.customProgramCacheKey = () => 'leaf';
     return m;
   };
-  mats.leaf = leafMat('leaf');
-  mats.spruce = leafMat('spruce');
-  mats.bark = new THREE.MeshStandardMaterial({ color: '#5f5144', roughness: 1 });
+  const N = nature;
+  mats.leaf = leafMat(N ? N.oak : 'leaf');
+  mats.ash = N && leafMat(N.ash);
+  mats.spruce = leafMat(N ? N.pine : 'spruce');
+  mats.bark = N ? new THREE.MeshStandardMaterial({ map: N.bark, normalMap: N.barkN, roughness: 1 })
+    : new THREE.MeshStandardMaterial({ color: '#5f5144', roughness: 1 });
 
   const k = touch ? 0.55 : 1;
+  // photographed oaks and ash, sized so a mature one stands about 55 ft; drawn ones if the files did not load
+  const real = (g, tall, mat) => ({ ...g, k: tall / g.height, mat });
   const near = {
-    leaf: [31, 47, 73].map((s) => broadleaf(s, 430 * k, 1.75 / Math.sqrt(k), 6)),
-    spruce: [11, 29].map((s) => spruce(s, Math.round(17 * Math.sqrt(k)), Math.round(11 * Math.sqrt(k)), 1 / Math.sqrt(k))),
+    leaf: N ? [real(N.oakA, 54, 'leaf'), real(N.oakB, 46, 'leaf'), real(N.ashA, 50, 'ash')] : [31, 47, 73].map((s) => broadleaf(s, 430 * k, 1.75 / Math.sqrt(k), 6)),
+    spruce: N ? [redCedar(11, 2600), redCedar(29, 2300)] : [11, 29].map((s) => spruce(s, Math.round(17 * Math.sqrt(k)), Math.round(11 * Math.sqrt(k)), 1 / Math.sqrt(k))),
   };
-  const far = { leaf: [broadleaf(91, 85, 3.4, 0)], spruce: [spruce(92, 8, 6, 1.5)] };
+  const far = { leaf: N ? [real(N.oakFar, 34, 'leaf')] : [broadleaf(91, 85, 3.4, 0)], spruce: [N ? redCedar(92, 420) : spruce(92, 8, 6, 1.5)] };
 
   const out = [];
   const plant = (kinds, items, shadow) => {
@@ -167,12 +201,14 @@ export function buildTrees({ touch }) {
     const col = new THREE.Color();
     for (const { kind, g, list } of bins.values()) {
       for (const part of ['wood', 'crown']) {
-        const mesh = new THREE.InstancedMesh(g[part], part === 'wood' ? mats.bark : mats[kind], list.length);
+        const mesh = new THREE.InstancedMesh(g[part], part === 'wood' ? mats.bark : mats[g.mat || kind], list.length);
         list.forEach((t, i) => {
-          m4.compose(new THREE.Vector3(t.x, t.z, t.y), q.setFromAxisAngle(up, t.turn), new THREE.Vector3(t.s * t.fat, t.s, t.s * t.fat));
+          m4.compose(new THREE.Vector3(t.x, t.z, t.y), q.setFromAxisAngle(up, t.turn), new THREE.Vector3(t.s * t.fat, t.s, t.s * t.fat).multiplyScalar(g.k || 1));
           mesh.setMatrixAt(i, m4);
           if (part === 'crown') {
-            if (kind === 'leaf') col.setRGB(0.2 + t.tone * 0.1, 0.27 + t.tone * 0.07, 0.125 + t.tone * 0.035);
+            if (g.mat) col.setRGB(0.66 + t.tone * 0.12, 0.66 + t.tone * 0.12, 0.27 + t.tone * 0.08);
+            else if (kind === 'leaf') col.setRGB(0.2 + t.tone * 0.1, 0.27 + t.tone * 0.07, 0.125 + t.tone * 0.035);
+            else if (N) col.setRGB(0.42 + t.tone * 0.12, 0.5 + t.tone * 0.1, 0.4 + t.tone * 0.1);
             else col.setRGB(0.15 + t.tone * 0.05, 0.25 + t.tone * 0.07, 0.16 + t.tone * 0.05);
             mesh.setColorAt(i, col);
           }

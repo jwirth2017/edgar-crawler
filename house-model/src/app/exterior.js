@@ -55,7 +55,7 @@ function porch(B, M, lanterns) {
   }
   if (p.noPosts) {
     const entry = floors.main.openings.find((o) => o.kind === 'entry');
-    if (entry) for (const x of [entry.from - 1.2, entry.to + 1.2]) lantern(B, M, lanterns, x, p.y + 0.5, 6.5);
+    if (entry) for (const x of [entry.from - 1.2, entry.to + 1.2]) lantern(B, M, lanterns, x, p.y + (exterior.surrounds ? 1.42 : 0.5), 6.5);   // clear of the stone door surround
     return;
   }
   // cedar posts on stone bases + beam
@@ -288,8 +288,14 @@ function foundations(B, M) {
 }
 
 export function lantern(B, M, lanterns, x, y, z) {
-  B.box('main', M.black, x - 0.35, x + 0.35, y - 0.35, y + 0.35, z - 0.9, z + 0.6);
-  B.box('main', M.lantern, x - 0.25, x + 0.25, y - 0.25, y + 0.25, z - 0.7, z + 0.4, { shadow: false });
+  // iron lantern: cap, base, corner bars, and a small bright lamp inside so you see the light itself
+  const o = { shadow: false };
+  B.box('main', M.black, x - 0.33, x + 0.33, y - 0.33, y + 0.33, z + 0.5, z + 0.58, o);
+  B.box('main', M.black, x - 0.2, x + 0.2, y - 0.2, y + 0.2, z + 0.58, z + 0.74, o);
+  B.box('main', M.black, x - 0.29, x + 0.29, y - 0.29, y + 0.29, z - 0.86, z - 0.78, o);
+  for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) B.box('main', M.black, x + i * 0.26 - 0.025, x + i * 0.26 + 0.025, y + j * 0.26 - 0.025, y + j * 0.26 + 0.025, z - 0.8, z + 0.52, o);
+  B.box('main', M.lantern, x - 0.07, x + 0.07, y - 0.07, y + 0.07, z - 0.5, z + 0.12, o);
+  B.box('main', M.black, x - 0.12, x + 0.12, y - 0.5, y + 0.5, z + 0.64, z + 0.72, o);
   lanterns.push(new THREE.Vector3(x, z, y));
 }
 
