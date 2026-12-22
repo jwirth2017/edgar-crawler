@@ -12,7 +12,7 @@ export const MOOD = {
 const LAMPS = [
   { key: 'main', x: 36.1, y: 24.6 }, { key: 'main', x: 46.3, y: 24.6 },     // either end of the living room sofa
   { key: 'main', x: 58.6, y: 24.2 },                                       // den
-  { key: 'upper', x: 37.0, y: 34.2 }, { key: 'upper', x: 12.6, y: 33.6 },   // bedside
+  { key: 'upper', x: 37.0, y: 29.6 }, { key: 'upper', x: 12.6, y: 33.6 },   // bedside
 ];
 const H = 3.9;                                                             // middle of the shade above the floor
 export const tableLamps = () => LAMPS.map((l) => ({ ...l, z: floors[l.key].floor + H }));

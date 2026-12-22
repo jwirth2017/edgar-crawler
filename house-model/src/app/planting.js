@@ -268,7 +268,7 @@ let inBed = () => false;
 /** Individual grass blades around a low camera, denser close in. Rebuilt when the view settles somewhere new. */
 export function createLawn({ touch }) {
   const COUNT = touch ? 0 : 150000;
-  const R = 95;
+  const R = 150;
   const r = rng(31);
   const pos = [];
   const nor = [];
@@ -320,14 +320,14 @@ export function createLawn({ touch }) {
     const half = Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect) + 0.12;
     let n = 0;
     for (let i = 0; i < COUNT; i++) {
-      const d = 2 + (R - 2) * Math.pow(rr(), 0.95);
+      const d = 2 + (R - 2) * Math.pow(rr(), 1.4);
       const a = base + (rr() * 2 - 1) * half;
       const x = cx + Math.cos(a) * d;
       const y = cy + Math.sin(a) * d;
       const s = rr();
       if (!isLawn(x, y) || inBed(x, y)) continue;
       const w = Math.max(0.018, d * 0.00075);
-      mesh.setMatrixAt(n++, m4.compose(V(x, grade(x, y) - 0.02, y), q.setFromAxisAngle(up, s * 6.283), V(w, 0.17 + s * 0.12, w)));
+      mesh.setMatrixAt(n++, m4.compose(V(x, grade(x, y) - 0.02, y), q.setFromAxisAngle(up, s * 6.283), V(w, (0.17 + s * 0.12) * Math.max(0.12, Math.min(1, (R - d) / 55)), w)));
     }
     mesh.count = grown = n;
     mesh.instanceMatrix.needsUpdate = true;
