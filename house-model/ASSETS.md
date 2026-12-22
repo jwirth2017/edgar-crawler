@@ -12,8 +12,7 @@ Poly Haven states this in its own terms: "3D assets themselves are published und
 
 | Files | Used for | Original | Changes |
 |---|---|---|---|
-| `public/photo/stone.webp`, `stone-n.webp` | Arrowhead stone walls | [Rustic Stone Wall 02](https://polyhaven.com/a/rustic_stone_wall_02) | resized, evened out, made to repeat |
-| `public/photo/stone-cool.webp` | cooler stone option | same scan | most of the tan removed |
+| `public/photo/stone-arrowhead.webp`, `stone-arrowhead-n.webp` | Arrowhead stone walls | [Castle Wall Varriation](https://polyhaven.com/a/castle_wall_varriation) | re-laid into a larger pattern that hides the repeat, recolored to a warm gray (`tools/bake-stone.py`) |
 | `public/photo/slate.webp`, `slate-n.webp` | Arrowhead roof | [Grey Roof 01](https://polyhaven.com/a/grey_roof_01) | recompressed |
 | `public/photo/drive.webp`, `drive-n.webp` | driveway | [Gravel Concrete](https://polyhaven.com/a/gravel_concrete) | resized |
 | `public/photo/sky-golden.webp` | sky at golden hour | [Kloppenheim 06 (Pure Sky)](https://polyhaven.com/a/kloppenheim_06_puresky) | cropped, converted |
@@ -50,7 +49,7 @@ Text uses the fonts already on the viewer's computer. No font files are included
 |---|---|
 | EZ-Tree's oak, ash and pine leaf pictures | the package is MIT, but nothing says who made the pictures. Replaced with our own drawings |
 | EZ-Tree's copy of the bark photos | replaced with the original from Poly Haven |
-| Four reference pictures in `references/` | supplied by the owner for comparison only. Origin unknown, so they are never shown in the app and are not uploaded to GitHub |
+| The owner's reference pictures in `references/` | supplied by the owner for comparison only. Origin unknown, so they are never shown in the app and are not uploaded to GitHub |
 
 ## Notice required by the MIT license
 

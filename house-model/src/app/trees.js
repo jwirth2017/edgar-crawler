@@ -181,6 +181,44 @@ function thinCrown(g, keep, grow) {
   return o;
 }
 
+/** The still's crown: every spray split into three smaller ones, turned and spread about, for finer foliage. */
+function fineCrown(g) {
+  const parts = [[0.66, 0, 0, 0], [0.6, 0.62, 0.35, 1.9], [0.62, -0.5, -0.45, 4.1]];
+  const P = g.attributes.position;
+  const N = g.attributes.normal;
+  const U = g.attributes.uv;
+  const step = g.index ? 4 : 6;
+  const pos = []; const nor = []; const uv = []; const idx = [];
+  const c = new THREE.Vector3(); const v = new THREE.Vector3(); const e1 = new THREE.Vector3(); const e2 = new THREE.Vector3(); const n = new THREE.Vector3();
+  for (let q = 0; q * step < P.count; q++) {
+    c.set(0, 0, 0);
+    for (let i = 0; i < step; i++) c.add(v.fromBufferAttribute(P, q * step + i));
+    c.divideScalar(step);
+    e1.fromBufferAttribute(P, q * step).sub(c);
+    e2.fromBufferAttribute(P, q * step + 1).sub(c);
+    n.crossVectors(e1, e2).normalize();
+    parts.forEach(([k, a, b, turn], w) => {
+      const base = pos.length / 3;
+      for (let i = 0; i < step; i++) {
+        const j = q * step + i;
+        v.fromBufferAttribute(P, j).sub(c).multiplyScalar(k);
+        if (w) v.applyAxisAngle(n, turn + q).applyAxisAngle(e1.clone().normalize(), 0.5 * Math.sin(q * 2.4 + w * 2));
+        v.add(c).addScaledVector(e1, a).addScaledVector(e2, b);
+        pos.push(v.x, v.y, v.z);
+        nor.push(N.getX(j), N.getY(j), N.getZ(j));
+        uv.push(U.getX(j), U.getY(j));
+      }
+      if (g.index) for (let i = 0; i < 6; i++) idx.push(g.index.getX(q * 6 + i) - q * 4 + base);
+    });
+  }
+  const o = new THREE.BufferGeometry();
+  o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  o.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  o.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  if (g.index) o.setIndex(idx);
+  return o;
+}
+
 /** Trunk and main limbs only: drops twigs too thin to notice while moving. */
 function thinWood(g, height) {
   if (!g.index) return g;
@@ -250,7 +288,7 @@ export function buildTrees({ touch, nature, renderer }) {
         // distant leaves shrink to a haze and would drop out: thicken them as they get smaller
         .replace('#include <alphatest_fragment>', `#ifdef USE_MAP
           { vec2 px = vMapUv * vec2(textureSize(map, 0)); vec2 a = dFdx(px); vec2 b = dFdy(px);
-            diffuseColor.a *= 1.0 + 0.32 * max(0.0, 0.5 * log2(max(dot(a, a), dot(b, b)))); }
+            diffuseColor.a *= 1.0 + 0.24 * max(0.0, 0.5 * log2(max(dot(a, a), dot(b, b)))); }
           #endif
           #include <alphatest_fragment>`);
     };
@@ -337,6 +375,7 @@ export function buildTrees({ touch, nature, renderer }) {
   specs.forEach((sp, i) => {
     const mine = trees.filter((t) => t.spec === i);
     const pic = pictureOf(renderer, sp, mats);
+    if (N && !touch && mine[0]?.onLot && sp.mat !== 'spruce') sp.full = { ...sp.full, crown: fineCrown(sp.full.crown) };
     const picMat = leafMat(pic.map);
     const weights = [[[sp.full.wood, mats.bark], [sp.full.crown, mats[sp.mat]]], [[sp.light.wood, mats.bark], [sp.light.crown, mats[sp.mat]]], [[pic.geo, picMat]]];
     sp.sets = weights.map((parts) => parts.map(([g, m]) => { const o = inst(g, m, mine.length); o.receiveShadow = !!mine[0]?.onLot && parts.length > 1; if (m !== mats.bark) o.setColorAt(0, new THREE.Color(1, 1, 1)); return o; }));
@@ -353,12 +392,12 @@ export function buildTrees({ touch, nature, renderer }) {
   const pv = new THREE.Matrix4();
   let last = '';
   /** Choose what to draw for this camera; `photo` = the full-weight still. */
-  group.userData.update = (camera, photo) => {
+  group.userData.update = (camera, photo, all = false) => {
     frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     let key = '';
     for (const t of trees) {
       let w = 3;
-      if (frustum.intersectsSphere(t.ball)) {
+      if (all || frustum.intersectsSphere(t.ball)) {
         const d = camera.position.distanceTo(t.ball.center);
         w = photo ? (d < 1200 ? 0 : 2) : d < 190 ? 1 : 2;
       }

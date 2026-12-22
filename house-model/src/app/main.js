@@ -13,7 +13,7 @@ import { createSky } from './sky.js';
 import { createPost } from './post.js';
 import { buildTrees } from './trees.js';
 import { time as waterTime, shareEnvLight } from './shaders.js';
-import { createPhoto, envDiffuse } from './photo.js';
+import { balance, createPhoto, envDiffuse } from './photo.js';
 import { loadNature, loadPhotos, usePhotos } from './nature.js';
 import { houseLamps } from './lamps.js';
 import { buildPlanting, createLawn, uplights } from './planting.js';
@@ -22,6 +22,8 @@ import { buildGarage } from './garage.js';
 import { mountEstimate } from './estimatePanel.js';
 import { houseId, exterior } from '../config/house.js';
 import { editsKey } from '../model/edits.js';
+import { createOutlook } from './reflect.js';
+import { mirror } from './shaders.js';
 import { mountSpeed } from './speed.js';
 import { mountHouseSwitch, showHouseName } from '../houseSwitch.js';
 
@@ -117,6 +119,7 @@ const lamps = houseLamps(lanterns, B.attic, uplights);
 const photo = createPhoto({ renderer, scene, camera, sun: sunLight, sky, hemi, ambient, lamps, setMoving: (on) => { if (!on) M.glass.emissiveIntensity = 0; } });
 post.photo = photo;
 
+const outlook = TOUCH || exterior.style !== 'manor' ? null : createOutlook({ renderer, scene, trees, glass: M.glass, hide: [lawn] });
 const walker = new Walker(camera, renderer.domElement, { colliders: B.colliders, surfaces: B.surfaces });
 
 // ─── phase (1 = initial build, 2 = pool + pool house) ─────────────────────────
@@ -336,6 +339,7 @@ function updateSun() {
   const month = Number(monthSel.value);
   const pos = solarPosition(sunConfig.latitude, month, month === sunConfig.month ? sunConfig.day : 21, hour);
   daylight = applySun({ sun: sunLight, hemi, ambient, sky, scene, M }, pos);
+  balance.value = exterior.style === 'manor' ? 0.35 + 0.15 * daylight.low : 0;
   lamps.dusk = daylight.dusk;
   shadowsChanged();
   document.getElementById('sunInfo').textContent = pos.altitude > -1
@@ -410,7 +414,8 @@ function frame() {
   camera.updateMatrixWorld();
   const now = [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements, sceneVersion].map((v) => v.toFixed(4)).join();
   if (now !== lastView) { lastView = now; stillFor = 0; photo.reset(); settled = false; } else stillFor += dt;
-  if (!settled && (STATIC || stillFor > 0.35)) { settled = true; lawn.visible = mode === 'exterior' || mode === 'walk'; if (lawn.visible) lawn.userData.grow(camera); }
+  mirror.on.value = outlook && inside < 0.5 ? 1 : 0;
+  if (!settled && (STATIC || stillFor > 0.35)) { settled = true; outlook?.update(camera, `${sceneVersion}`); lawn.visible = mode === 'exterior' || mode === 'walk'; if (lawn.visible) lawn.userData.grow(camera); }
   const printing = !STATIC && stillFor > 0.5 && post.canDevelop;
   trees.userData.update(camera, printing);
   lawn.userData.thin(!printing && !STATIC && stillFor < 0.35);

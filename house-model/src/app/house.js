@@ -1,5 +1,6 @@
 // The house: walls, openings, floors, ceilings, stairs, furniture and room
 // labels for each level, built from the config via the shared layout module.
+import { dressRooms, dressWindow } from './dressing.js';
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { floors, build, stair, grandStair, exterior, finishLevels, doors } from '../config/house.js';
@@ -72,6 +73,7 @@ export function buildHouse(B, M, labelRoots) {
   }
   buildStairs(B, M);
   buildGrandStair(B, M);
+  if (exterior.style === 'manor') dressRooms(B, M);
   buildChimney(B, M);
 }
 
@@ -376,6 +378,7 @@ function manorWindow(B, M, key, w, o, z0, z1, t, out, pane) {
     for (let k = 1; k < rows; k++) { const z = z0 + fr + ((z1 - z0 - 2 * fr) * k) / rows; at(M.black, s0, s1, 0, 0.065, z - 0.03, z + 0.03); }
   }
   pane(f + 0.04, e - 0.04, z0, z1);
+  dressWindow(B, M, key, w, o, z0, z1, t, out);
   // inside casing and stool
   const c = 0.32;
   at(M.trimWhite, f - c, f, -t / 2 - 0.06, -t / 2, z0 - c, z1 + c);

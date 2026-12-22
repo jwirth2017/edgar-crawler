@@ -53,16 +53,33 @@ export function addWeather(mat, ground) {
 }
 
 /** Windows: a thin tint you see through, with full-strength reflections laid over it. */
+/** What the panes mirror: a picture of the real sky and trees around the house (see reflect.js). */
+export const mirror = { map: { value: null }, on: { value: 0 } };
 export function addGlassGlow(mat) {
   mat.blending = THREE.CustomBlending;
   mat.blendSrc = THREE.OneFactor;
   mat.blendDst = THREE.OneMinusSrcAlphaFactor;
   patch(mat, 'glass', (sh) => {
+    sh.uniforms.uMirror = mirror.map;
+    sh.uniforms.uMirrorOn = mirror.on;
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform samplerCube uMirror;\nuniform float uMirrorOn;\nvoid main() {');
     sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
       { float f = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 5.0);
         float glow = clamp(totalEmissiveRadiance.r, 0.0, 1.0);
         diffuseColor.a = clamp(0.12 + 0.75 * f + glow * 0.6, 0.0, 1.0);
-        outgoingLight = totalSpecular + totalEmissiveRadiance * 0.6; }
+        outgoingLight = totalSpecular + totalEmissiveRadiance * 0.6;
+        if (uMirrorOn > 0.5) {
+          // two sheets of glass, each pane hung a hair out of true and very slightly wavy
+          vec3 v = normalize(cameraPosition - vWPos);
+          vec3 n = inverseTransformDirection(normal, viewMatrix);
+          if (dot(n, v) < 0.0) n = -n;
+          vec2 cell = floor(vec2(vWPos.x + vWPos.z, vWPos.y) / vec2(2.6, 3.1));
+          n = normalize(n + 0.014 * (vec3(nHash(cell), nHash(cell + 7.0), nHash(cell + 3.0)) - 0.5)
+            + 0.006 * (vec3(vNoise(vWPos.xy * 1.3 + vWPos.z), vNoise(vWPos.xy * 1.1 + 9.0), 0.5) - 0.5));
+          float F = 0.21 + 0.79 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 4.0);
+          outgoingLight = textureCube(uMirror, reflect(-v, n)).rgb * F + reflectedLight.directSpecular + totalEmissiveRadiance * 0.6;
+          diffuseColor.a = clamp(F + 0.05 + glow * 0.6, 0.0, 1.0);
+        } }
       #include <opaque_fragment>`);
   });
 }

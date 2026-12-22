@@ -162,6 +162,9 @@ export function makeMaterials() {
       : std({ ...surface('seam'), roughness: 0.42, metalness: 0.35 }),
     black: std({ color: '#1b1c1e', roughness: 0.5, metalness: 0.3 }),
     cedar: std({ ...surface('cedar'), roughness: 0.7 }),
+    linen: std({ color: '#cfc6b6', roughness: 1, side: THREE.DoubleSide, emissive: '#ffc07a', emissiveIntensity: 0 }),
+    shadeFabric: std({ color: '#fff3df', roughness: 1, emissive: '#ffb066', emissiveIntensity: 0 }),
+    art: std({ color: '#5d6b70', roughness: 0.9 }),
     glass: new THREE.MeshPhysicalMaterial({
       color: '#8fa3ad', roughness: 0.03, metalness: 0, transparent: true, opacity: 0.28,
       emissive: '#ffb45a', emissiveIntensity: 0, depthWrite: false,

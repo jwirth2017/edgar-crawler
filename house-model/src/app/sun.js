@@ -84,6 +84,8 @@ export function applySun({ sun, hemi, sky, scene, M }, pos) {
   // windows and lanterns come on as the light fades
   const dusk = 1 - smooth(2, 13, altitude);
   M.lantern.emissiveIntensity = 9 * dusk;
+  M.linen.emissiveIntensity = 0.16 * dusk;        // lamplight soaking through the cloth
+  M.shadeFabric.emissiveIntensity = 0.3 + 5 * dusk;
   M.screen.emissiveIntensity = 0.05 + 0.4 * dusk;
   // meter for a wall in open light, the way a photographer would
   const e = (c) => 0.3 * c.r + 0.59 * c.g + 0.11 * c.b;

@@ -3,4 +3,4 @@ dist
 dist-preview
 
 # your reference pictures: this repo is public, so they stay out of it
-references/*.jpg
+references/

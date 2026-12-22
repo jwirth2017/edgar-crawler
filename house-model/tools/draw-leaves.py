@@ -39,33 +39,37 @@ def leaf(im, x, y, ang, L, kind, tone, rnd):
 
 
 def spray(kind, seed):
+    """A few forked twigs with leaves bunched toward the ends, open sky between them."""
     rnd = random.Random(seed)
     im = Image.new('RGBA', (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    base = {'oak': (108, 138, 68), 'ash': (118, 152, 72)}[kind]
-    twigs = [((S / 2, S * .99), (S / 2 + rnd.uniform(-60, 60), S * .2))]
-    for i in range(8):
-        t = .12 + i * .1
-        s = 1 if i % 2 else -1
-        a = (S / 2, S * (.99 - .79 * t))
-        l = S * rnd.uniform(.26, .4) * (1.1 - t * .5)
-        an = -math.pi / 2 + s * rnd.uniform(.7, 1.15)
-        twigs.append((a, (a[0] + math.cos(an) * l, a[1] + math.sin(an) * l)))
-    for a, b in twigs:
-        d.line([a, b], fill=(84, 70, 48, 255), width=9)
+    base = {'oak': (98, 124, 56), 'ash': (104, 130, 62)}[kind]
     L = []
-    for a, b in twigs:
-        an = math.atan2(b[1] - a[1], b[0] - a[0])
-        n = 8 if kind == 'oak' else 11
-        for i in range(n):
-            t = .2 + .8 * i / (n - 1)
-            s = 1 if i % 2 else -1
-            L.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, an + (s * rnd.uniform(.5, 1.25) if i < n - 1 else 0)))
+
+    def twig(x, y, an, l, depth):
+        n = 7
+        for i in range(n):                                  # a little crooked, like the real thing
+            an += rnd.uniform(-.13, .13)
+            x2, y2 = x + math.cos(an) * l / n, y + math.sin(an) * l / n
+            d.line([(x, y), (x2, y2)], fill=(74, 62, 44, 255), width=[13, 8, 5][depth])
+            x, y = x2, y2
+            t = (i + 1) / n
+            if depth < 2 and i in ((1, 2, 3, 4, 5) if depth == 0 else (2, 4)):
+                s = 1 if (i + depth) % 2 else -1
+                twig(x, y, an + s * rnd.uniform(.5, 1.0), l * rnd.uniform(.42, .62) * (1.1 - .3 * t), depth + 1)
+            if t > (.72 if depth == 0 else .35):
+                for _ in range(2 if depth else 1):
+                    L.append((x, y, an + rnd.choice((-1, 1)) * rnd.uniform(.35, 1.35)))
+        for a in (-.7, -.25, .2, .65):
+            L.append((x, y, an + a + rnd.uniform(-.15, .15)))
+    twig(S / 2, S * .99, -math.pi / 2, S * .74, 0)
     rnd.shuffle(L)
     for i, (x, y, an) in enumerate(L):
-        k = .5 + .62 * i / len(L) + rnd.uniform(-.14, .14)      # leaves underneath are darker
-        h = rnd.uniform(-10, 8)
-        leaf(im, x, y, an, S * (rnd.uniform(.115, .165) if kind == 'oak' else rnd.uniform(.105, .15)), kind, ((base[0] + h) * k, base[1] * k, (base[2] - h * .5) * k), rnd)
+        k = .46 + .66 * i / len(L) + rnd.uniform(-.17, .17)
+        h = rnd.uniform(-9, 9)
+        size = S * (rnd.uniform(.075, .125) if kind == 'oak' else rnd.uniform(.07, .105))
+        size = min(size, .99 * min(x, S - x, y) + 20)
+        leaf(im, x, y, an, size, kind, ((base[0] + h) * k, base[1] * k, (base[2] - h * .5) * k), rnd)
     return im
 
 

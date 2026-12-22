@@ -518,9 +518,9 @@ export const exterior = {
     // front (street) gables: chimney gable left, tall arched entry gable center, window gable right
     { id: 'gLeft',   type: 'xgable', wallY: 36, dir: 1, x0: 0.5, x1: 11.5, eave: 20.5, pitch: 12, back: 7,  face: 'stone' },
     { id: 'gEntry',  type: 'xgable', wallY: 36, dir: 1, x0: 12,  x1: 28,   eave: 20.5, pitch: 14, back: 15, face: 'stone',
-      window: { arch: true, w: 8, z0: 21, z1: 27.5 } },
+      window: { arch: true, w: 5, z0: 21.5, z1: 26.17 } },      // 5'0" x 4'8", about a foot of stone all round
     { id: 'gRight',  type: 'xgable', wallY: 36, dir: 1, x0: 42,  x1: 58,   eave: 20.5, pitch: 14, back: 15, face: 'stone',
-      window: { w: 7, z0: 21.5, z1: 28 } },
+      window: { arch: true, w: 5, z0: 21.5, z1: 26.17 } },      // matches the entry gable
     { id: 'gWing',   type: 'xgable', wallY: 36, dir: 1, x0: 80,  x1: 94,   eave: 11,   pitch: 12, back: 10, face: 'stone' },
     // rear (lake / sunset) gable over the two-story family room, arched glass
     { id: 'gFamily', type: 'xgable', wallY: 0, dir: -1, x0: 48, x1: 68, eave: 20.5, pitch: 14, back: 14, face: 'stone',
@@ -537,8 +537,8 @@ export const exterior = {
   ],
   // stone chimneys: the big one on the front, one on the ridge (the family-room flue builds itself)
   chimneys: [
-    { x: 3.7, y: 36.1, w: 4.6, d: 2.8, z0: -1.5, top: 42, pots: 2 },
-    { x: 26,  y: 16.5, w: 3.6, d: 3,   z0: 30,   top: 41.5, pots: 2 },
+    { x: 3.7, y: 36.1, w: 4.6, d: 2.8, z0: -1.5, top: 42, pots: 0 },
+    { x: 26,  y: 16.5, w: 3.6, d: 3,   z0: 30,   top: 41.5, pots: 0 },
   ],
 
   wainscotHeight: 11.5,  // stone everywhere (the upper 'siding' is stone too); a belt course at the upper floor

@@ -158,7 +158,7 @@ export function buildPlanting({ nature, touch }) {
     hydra: { g: mound(12, touch ? 160 : 420, 0.27, 0.05), m: leaf(nature.ash), col: [0.46, 0.55, 0.3] },
     bloom: { g: blooms(13, 17, 0.17), m: leaf(petals(), 0.8), col: [0.86, 0.84, 0.74] },
     grass: { g: tuft(3, 95, 0.012, 0.85), m: blade, col: [0.3, 0.33, 0.13] },
-    mint: { g: tuft(6, 120, 0.014, 0.75), m: blade, col: [0.22, 0.2, 0.34] },
+    edge: { g: tuft(6, 80, 0.018, 0.85), m: blade, col: [0.17, 0.27, 0.1] },
   };
   const put = Object.fromEntries(Object.keys(kinds).map((k) => [k, []]));
   const plant = (kind, x, y, w, h) => put[kind].push({ x, y, z: grade(x, y) + 0.1, w, h, a: r() * 6.283, t: 0.82 + r() * 0.36 });
@@ -188,7 +188,7 @@ export function buildPlanting({ nature, touch }) {
     }
     for (let x = b.x0 + 0.5; x < b.x1; x += 0.95 + r() * 0.3) {
       const y = b.y + bedDepth(x) - 0.55;
-      if (free(x, y, 0.35)) plant(Math.sin(x * 0.45) > 0 ? 'mint' : 'grass', x, y, 0.75 + r() * 0.2, 0.85 + r() * 0.35);
+      if (free(x, y, 0.35)) plant(Math.sin(x * 0.45) > 0 ? 'edge' : 'grass', x, y, 0.75 + r() * 0.2, 0.85 + r() * 0.35);
     }
   }
   // the drive's lawn island: one long, low natural bed, kept under knee height so the door stays in view
@@ -200,8 +200,8 @@ export function buildPlanting({ nature, touch }) {
     const [x, y] = [isle.cx + Math.cos(a) * d * isle.rx, isle.cy + Math.sin(a) * d * isle.ry];
     const k = r() + d * 0.35;
     if (k < 0.45) plant('grass', x, y, 1.3 + r() * 0.5, 1.7 + r() * 0.6);
-    else if (k < 0.62) { const s = 0.75 + r() * 0.2; plant('hydra', x, y, s, s); put.bloom.push({ ...put.hydra[put.hydra.length - 1] }); }
-    else plant('mint', x, y, 0.8 + r() * 0.3, 0.8 + r() * 0.3);
+    else if (k < 0.78) { const s = 0.75 + r() * 0.2; plant('hydra', x, y, s, s); put.bloom.push({ ...put.hydra[put.hydra.length - 1] }); }
+    else plant('edge', x, y, 0.8 + r() * 0.3, 0.8 + r() * 0.3);
   }
 
   // small bronze uplights tucked behind the shrubs, washing the stone between windows

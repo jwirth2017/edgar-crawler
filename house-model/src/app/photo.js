@@ -15,6 +15,8 @@ let turns = [];
 const order = (m) => (turns.length === m ? turns : (turns = Array.from({ length: m }, (_, i) => i).sort((a, b) => ((a * 0.618034) % 1) - ((b * 0.618034) % 1))));
 const halton = (i, b) => { let f = 1; let r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
+/** How far the camera's white balance pulls the skylight to neutral (0 = not at all). */
+export const balance = { value: 0 };
 export function createPhoto({ renderer, scene, camera, sun, sky, hemi, ambient, lamps, setMoving }) {
   const skyLight = new THREE.DirectionalLight('#fff', 0);
   skyLight.castShadow = true;
@@ -104,7 +106,8 @@ export function createPhoto({ renderer, scene, camera, sun, sky, hemi, ambient, 
       // sky: one direction, picked in proportion to how bright that part of the sky is
       const s = sky.sample((halton(i, 5) + 0.37) % 1, halton(i, 7), halton(i, 11));
       skyLight.position.copy(skyLight.target.position).addScaledVector(s.dir, 600);
-      skyLight.color.copy(s.color);
+      // white balance: a camera set for the evening does not let shaded walls go blue
+      { const g = 0.3 * s.color.r + 0.59 * s.color.g + 0.11 * s.color.b; const k = balance.value; skyLight.color.setRGB(s.color.r + (g - s.color.r) * k, s.color.g + (g - s.color.g) * k, s.color.b + (g - s.color.b) * k); }
       skyLight.intensity = 1;
       // light bounced up off the ground
       hemi.color.setRGB(0, 0, 0);

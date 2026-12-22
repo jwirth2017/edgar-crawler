@@ -1,6 +1,5 @@
 // Roofs: gable, cross gable, shed (porch) and hip (deck cover), as thin metal
 // slabs with seam-aligned UVs, plus gable-end siding and cedar timbers.
-import { gableWindow } from './options.js';
 import * as THREE from 'three';
 import { floors, exterior, site } from '../config/house.js';
 import { W } from './builder.js';
@@ -352,7 +351,7 @@ export function crossGable(B, M, r, group = 'roof') {
   const mat = r.face === 'stone' ? M.stone : M.siding;
   const zBase = r.project ? r.eave - 1.2 : r.eave - 0.05;
   // the gable window is a real opening with a shallow lit attic room behind it
-  const w0 = gableWindow(r);
+  const w0 = r.window;
   let hole = null;
   if (w0 && r.face === 'stone' && group === 'roof') {
     const cx = w0.cx ?? xm;
@@ -369,7 +368,6 @@ export function crossGable(B, M, r, group = 'roof') {
   }
   gableTriangle(B, group, mat, 'y', face + dir * 0.1, x0, x1, zBase, zr - 0.05, 0.6, hole);
   if (hole) B.box(group, M.limestone, (w0.cx ?? xm) - w0.w / 2 - 0.3, (w0.cx ?? xm) + w0.w / 2 + 0.3, Math.min(face, face + dir * 0.6), Math.max(face, face + dir * 0.6), w0.z0 - 0.35, w0.z0);
-  if (hole && w0.lintel) B.box(group, M.limestone, xm - w0.w / 2 - 0.3, xm + w0.w / 2 + 0.3, Math.min(face, face + dir * 0.6), Math.max(face, face + dir * 0.6), w0.z1, w0.z1 + 0.4);
   // trim board under the rakes
   if (r.project) {
     // portico: stone piers at the outer corners, beam, and a coffered ceiling
@@ -380,7 +378,7 @@ export function crossGable(B, M, r, group = 'roof') {
   }
   if (w0) {
     const w = w0;
-    if (w.arch && !w.fine) archWindow(B, M, group, face - dir * (hole ? 0.3 : 0), w.cx ?? xm, w.w, w.z0, w.z1, dir);
+    if (w.arch && w.w > 6) archWindow(B, M, group, face - dir * (hole ? 0.3 : 0), w.cx ?? xm, w.w, w.z0, w.z1, dir);
     else {
       const t = hole ? [face - dir * 0.05, face + dir * 0.12] : [face + dir * 0.25, face + dir * 0.42];
       if (group === 'roof') { rakedWindow(B, M, group, w, xm, zr, s, t); return; }
@@ -515,7 +513,7 @@ export function chimneys(B, M, list, group = 'roof') {
   for (const c of list || []) {
     B.box(group, M.stone, c.x, c.x + c.w, c.y, c.y + c.d, c.z0, c.top, { collide: true });
     B.box(group, M.stone, c.x - 0.4, c.x + c.w + 0.4, c.y - 0.4, c.y + c.d + 0.4, c.top - 1.4, c.top - 0.9);
-    for (let i = 0; i < (c.pots || 2); i++) {
+    for (let i = 0; i < (c.pots ?? 2); i++) {
       const px = c.x + 0.6 + i * 1.5;
       const g = new THREE.LatheGeometry([[0.36, 0], [0.42, 0.06], [0.42, 0.22], [0.34, 0.3], [0.29, 1.3], [0.36, 1.38], [0.36, 1.55], [0.27, 1.6], [0.24, 1.2]].map(([x, y]) => new THREE.Vector2(x, y)), 18);
       g.translate(px + 0.4, c.top + 0.28, c.y + c.d / 2);
