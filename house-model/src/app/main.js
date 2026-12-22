@@ -339,7 +339,7 @@ function updateSun() {
   const month = Number(monthSel.value);
   const pos = solarPosition(sunConfig.latitude, month, month === sunConfig.month ? sunConfig.day : 21, hour);
   daylight = applySun({ sun: sunLight, hemi, ambient, sky, scene, M }, pos);
-  balance.value = exterior.style === 'manor' ? 0.35 + 0.15 * daylight.low : 0;
+  balance.value = exterior.style === 'manor' ? 0.3 + 0.1 * daylight.low : 0;
   lamps.dusk = daylight.dusk;
   shadowsChanged();
   document.getElementById('sunInfo').textContent = pos.altitude > -1

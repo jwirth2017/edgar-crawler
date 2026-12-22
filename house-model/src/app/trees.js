@@ -183,7 +183,7 @@ function thinCrown(g, keep, grow) {
 
 /** The still's crown: every spray split into three smaller ones, turned and spread about, for finer foliage. */
 function fineCrown(g) {
-  const parts = [[0.66, 0, 0, 0], [0.6, 0.62, 0.35, 1.9], [0.62, -0.5, -0.45, 4.1]];
+  const parts = [[0.62, 0, 0, 0], [0.54, 0.66, 0.38, 1.9], [0.56, -0.55, -0.5, 4.1]];
   const P = g.attributes.position;
   const N = g.attributes.normal;
   const U = g.attributes.uv;
@@ -279,7 +279,7 @@ function pictureOf(renderer, spec, mats) {
  */
 export function buildTrees({ touch, nature, renderer }) {
   const mats = {};
-  const leafMat = (kind) => {
+  const leafMat = (kind, thicken = 0.24) => {
     const m = new THREE.MeshStandardMaterial({ map: typeof kind === 'string' ? sprite(kind) : kind, roughness: 0.75, side: THREE.DoubleSide, alphaTest: 0.42 });
     // light both sides of a card alike, from the crown's rounded shape
     m.onBeforeCompile = (sh) => {
@@ -288,16 +288,17 @@ export function buildTrees({ touch, nature, renderer }) {
         // distant leaves shrink to a haze and would drop out: thicken them as they get smaller
         .replace('#include <alphatest_fragment>', `#ifdef USE_MAP
           { vec2 px = vMapUv * vec2(textureSize(map, 0)); vec2 a = dFdx(px); vec2 b = dFdy(px);
-            diffuseColor.a *= 1.0 + 0.24 * max(0.0, 0.5 * log2(max(dot(a, a), dot(b, b)))); }
+            diffuseColor.a *= 1.0 + ${thicken.toFixed(2)} * max(0.0, 0.5 * log2(max(dot(a, a), dot(b, b)))); }
           #endif
           #include <alphatest_fragment>`);
     };
-    m.customProgramCacheKey = () => 'leaf';
+    m.customProgramCacheKey = () => `leaf${thicken}`;
     return m;
   };
   const N = nature;
   mats.leaf = leafMat(N ? N.oak : 'leaf');
   mats.ash = N && leafMat(N.ash);
+  mats.fine = N && { leaf: leafMat(N.oak, 0.12), ash: leafMat(N.ash, 0.14) };   // the still's crisper leaves
   mats.spruce = leafMat(N ? N.pine : 'spruce');
   mats.bark = N ? new THREE.MeshStandardMaterial({ map: N.bark, normalMap: N.barkN, roughness: 1 })
     : new THREE.MeshStandardMaterial({ color: '#5f5144', roughness: 1 });
@@ -377,7 +378,7 @@ export function buildTrees({ touch, nature, renderer }) {
     const pic = pictureOf(renderer, sp, mats);
     if (N && !touch && mine[0]?.onLot && sp.mat !== 'spruce') sp.full = { ...sp.full, crown: fineCrown(sp.full.crown) };
     const picMat = leafMat(pic.map);
-    const weights = [[[sp.full.wood, mats.bark], [sp.full.crown, mats[sp.mat]]], [[sp.light.wood, mats.bark], [sp.light.crown, mats[sp.mat]]], [[pic.geo, picMat]]];
+    const weights = [[[sp.full.wood, mats.bark], [sp.full.crown, (mine[0]?.onLot && !touch && mats.fine?.[sp.mat]) || mats[sp.mat]]], [[sp.light.wood, mats.bark], [sp.light.crown, mats[sp.mat]]], [[pic.geo, picMat]]];
     sp.sets = weights.map((parts) => parts.map(([g, m]) => { const o = inst(g, m, mine.length); o.receiveShadow = !!mine[0]?.onLot && parts.length > 1; if (m !== mats.bark) o.setColorAt(0, new THREE.Color(1, 1, 1)); return o; }));
     // shadows need every tree on the lot, in view or not: these are drawn in the shadow pass only
     if (mine[0]?.onLot) for (const [g, m] of weights[1]) {

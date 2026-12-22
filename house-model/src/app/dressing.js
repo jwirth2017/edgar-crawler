@@ -25,16 +25,16 @@ export function dressRooms(B, M) {
     B.geom(key, M.shadeFabric, g, { shadow: false });
     const base = new THREE.LatheGeometry([[0.24, 0], [0.24, 0.06], [0.1, 0.12], [0.2, 0.5], [0.16, 0.85], [0.04, 1.0], [0.04, 1.4]].map(([a, b]) => new THREE.Vector2(a, b)), 14);
     base.translate(x, f + 2.1, y);
-    B.geom(key, M.black, base, { shadow: false });
+    B.geom(key, M.black, base);
     B.box(key, M.wood, x - 0.7, x + 0.7, y - 0.7, y + 0.7, f + 1.95, f + 2.1);
     for (const [i, j] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) B.box(key, M.wood, x + i * 0.6 - 0.05, x + i * 0.6 + 0.05, y + j * 0.6 - 0.05, y + j * 0.6 + 0.05, f, f + 1.95);
   }
   // framed pictures on the walls opposite the front windows
   const picture = (key, x0, x1, y, a, b) => {
     const f = floors[key].floor;
-    B.box(key, M.black, x0, x1, y, y + 0.1, f + a, f + b, { shadow: false });
-    B.box(key, M.trimWhite, x0 + 0.1, x1 - 0.1, y + 0.1, y + 0.12, f + a + 0.1, f + b - 0.1, { shadow: false });
-    B.box(key, M.art, x0 + 0.45, x1 - 0.45, y + 0.12, y + 0.14, f + a + 0.45, f + b - 0.45, { shadow: false });
+    B.box(key, M.black, x0, x1, y, y + 0.1, f + a, f + b);
+    B.box(key, M.trimWhite, x0 + 0.1, x1 - 0.1, y + 0.1, y + 0.12, f + a + 0.1, f + b - 0.1);
+    B.box(key, M.wood, x0 + 0.45, x1 - 0.45, y + 0.12, y + 0.14, f + a + 0.45, f + b - 0.45);
   };
   picture('main', 38.2, 43.8, 22.26, 4.6, 8);
   picture('main', 55, 57.6, 22.26, 4.4, 7.8);
@@ -77,7 +77,7 @@ export function dressWindow(B, M, key, w, o, z0, z1, t, out) {
     drape(B, M, key, w.axis, inn(0.42), o.from - 0.55, o.from - 0.55 + pull + 0.4, floor + 0.06, z1 + 0.45, r(2) * 6);
     drape(B, M, key, w.axis, inn(0.42), o.to + 0.15 - pull * (0.7 + 0.6 * r(3)), o.to + 0.55, floor + 0.06, z1 + 0.45, r(4) * 6);
     const rod = w.axis === 'y' ? [o.from - 0.8, o.to + 0.8, inn(0.42) - 0.04, inn(0.42) + 0.04] : [inn(0.42) - 0.04, inn(0.42) + 0.04, o.from - 0.8, o.to + 0.8];
-    B.box(key, M.black, ...rod, z1 + 0.45, z1 + 0.53, { shadow: false });
+    B.box(key, M.black, ...rod, z1 + 0.45, z1 + 0.53);
     return;
   }
   // a folded shade in each sash, let down by a different amount

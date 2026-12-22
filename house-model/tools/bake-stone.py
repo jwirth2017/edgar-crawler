@@ -86,9 +86,9 @@ a = res ** 2.2
 l = (a @ np.array([.2126, .7152, .0722], np.float32))[..., None]
 mean = l.mean()
 c = l + (a - l) * .27
-c *= np.array([1.125, 1.0, .85], np.float32) / (c.mean((0, 1)) / mean)
+c *= np.array([1.10, 1.0, .885], np.float32) / (c.mean((0, 1)) / mean)
 lc = np.maximum((c @ np.array([.2126, .7152, .0722], np.float32))[..., None], 1e-4)
-want = .325 * (lc / mean) ** .6             # softer contrast from stone to stone, as in the photographs
+want = .275 * (lc / mean) ** .6             # softer contrast from stone to stone, as in the photographs
 c = c / lc * want
 c = np.minimum(c, .41 + (c - .41) * .25)
 print('mean', c.mean((0, 1)).round(3), 'red/blue', (c.mean((0, 1))[0] / c.mean((0, 1))[2]).round(2))

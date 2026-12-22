@@ -15,7 +15,7 @@ def leaf(im, x, y, ang, L, kind, tone, rnd):
     def half(t):
         if kind == 'oak':                       # rounded lobes, wider past the middle
             body = math.sin(math.pi * min(1, t ** 1.25)) ** 0.8 * 0.34
-            return body * (0.72 + 0.34 * math.cos(t * 2 * math.pi * 3.6 + 2.6)) + 0.012
+            return body * (0.66 + 0.4 * math.cos(t * 2 * math.pi * 3.6 + 2.6)) + 0.012
         return math.sin(math.pi * t ** 0.85) ** 1.1 * 0.2 + 0.006
     bend = rnd.uniform(-.18, .18)
     def P(t, s):
@@ -43,7 +43,7 @@ def spray(kind, seed):
     rnd = random.Random(seed)
     im = Image.new('RGBA', (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    base = {'oak': (98, 124, 56), 'ash': (104, 130, 62)}[kind]
+    base = {'oak': (92, 130, 44), 'ash': (98, 134, 50)}[kind]
     L = []
 
     def twig(x, y, an, l, depth):
